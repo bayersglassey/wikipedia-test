@@ -1,0 +1,103 @@
+
+Lemme try to explain myself a bit more.
+At its core, an LLM has a function like this:
+
+    def get_next_token(context: List[Token]) -> Token
+
+...and this can be used in a loop to produce a text completion:
+
+    while True:
+        next_token = get_next_token(context)
+        context.append(next_token)
+
+...and then on top of that, you can build chatbots and all the rest.
+
+Currently, that "get_next_token" function is doing a bunch of linear algebra (i.e. the
+transformer model), and I think people assume that linear algebra is somehow a fundamental
+part of the algorithm used to generate a next token.
+But I believe that the reason we're currently using linear algebra here actually has to
+do with the training process.
+That is, we haven't discovered that linear algebra is really good at simulating language;
+rather, we've discovered that linear algebra is really good at implementing algorithms
+when all you know is the algorithm's desired behaviour, not its internals.
+
+So then what is the "get_next_token" algorithm which was discovered via training?..
+Can that algorithm be expressed without linear algebra, and without training?..
+I suspect that the algorithm in question is basically a shit ton of spaghetti code.
+That is, if we wanted to implement "get_next_token" by hand, we could probably do
+it manually in Python on whatever, adding more and more edge cases to support more
+and more example inputs.
+
+So for instance, let's say we want to write a Python function like this:
+
+    def get_next_word(context: str) -> str
+
+Let's ignore tokens and things, because those were really only needed to make
+the linear algebra shit work.
+
+Now let's do some TDD and come up with some tests we want to pass:
+
+    assert get_next_word("Once upon a") == "time"
+    assert get_next_word("The story begins: once upon a") == "time"
+    assert get_next_word("The capital of Canada is") == "Ottawa"
+    assert get_next_word("The capital of Canada is definitely") == "Ottawa"
+    assert get_next_word("Regarding Canada, its capital is") == "Ottawa"
+
+We can start to satisfy these:
+
+    def get_next_word(context: str) -> str:
+        context_lower = context.lower()
+        if context_lower.endswith('once upon a'):
+            return 'time'
+        if 'capital' in context_lower and 'canada' in context_lower:
+            return 'Ottawa'
+        ...
+
+
+
+
+
+
+
+
+
+I grabbed GPT-2 from here: https://huggingface.co/openai-community/gpt2
+...and asked it to do some completions:
+
+    In [38]: def complete(text):
+        ...:     for i, resp in enumerate(generator(text, max_new_tokens=5, num_return_sequences=10)): print(f"ANSWER {i+1}: " + resp['generated_text'])
+        ...:
+
+    In [39]: complete("the capital of Canada")
+    ANSWER 1: the capital of Canada) and its capitalization
+    ANSWER 2: the capital of Canada, and is located in
+    ANSWER 3: the capital of Canada, Quebec, and the
+    ANSWER 4: the capital of Canada. The group
+    ANSWER 5: the capital of Canada) and the United States
+    ANSWER 6: the capital of Canada and Canada's economy.
+    ANSWER 7: the capital of Canada) and the U.
+    ANSWER 8: the capital of Canada), and, in the
+    ANSWER 9: the capital of Canada, Canada. In the
+    ANSWER 10: the capital of Canada). The Canadian government has
+
+    In [40]: complete("the capital of Canada is")
+    ANSWER 1: the capital of Canada is the French-speaking province
+    ANSWER 2: the capital of Canada is the United States to the
+    ANSWER 3: the capital of Canada is in the heart of the
+    ANSWER 4: the capital of Canada is a great place to live
+    ANSWER 5: the capital of Canada is Toronto, which is home
+    ANSWER 6: the capital of Canada is in the United States,
+    ANSWER 7: the capital of Canada is also in the capital of
+    ANSWER 8: the capital of Canada is now a haven for criminals
+    ANSWER 9: the capital of Canada is now the nation's capital
+    ANSWER 10: the capital of Canada is situated on the west coast
+
+This is GPT-2, so it's shitty at providing accurate information, but it's pretty good at
+producing grammatically correct text.
+
+
+
+
+def complete(text):
+    sentences = text.split('.')
+

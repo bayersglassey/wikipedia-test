@@ -1,0 +1,29 @@
+
+# SETTING UP
+
+Download: enwiki-20260501-pages-articles-multistream.xml.bz2
+...from this page: https://dumps.wikimedia.org/enwiki/20260501/
+...and then unzip it, e.g. with `bunzip2`.
+
+Then make a virtualenv called venv, activate it, and `pip install -r requirements.txt`.
+
+Then, in Python REPL, play with the XML file using mwxml!..
+The mwxml docs show this usage example:
+
+    >>> import mwxml
+    >>> import bz2
+    >>> import itertools
+    >>> import wikitextparser
+    >>>
+    >>> dump = mwxml.Dump.from_file(bz2.open("enwiki-20260501-pages-articles-multistream.xml.bz2"))
+    >>>
+    >>> pages = list(itertools.islice(dump.pages, 1000))
+    >>> for page in pages: page.revisions = list(page)
+    >>> page = pages[0]
+    >>> rev = page.revisions[-1]
+    >>> parsed = wikitextparser.parse(rev.text)
+    >>> print(parsed.plain_text())
+
+Our goal here is to create some kind of easily-searchable data structure
+from the Wikipedia dump, which we can then interact with using a natural
+language interface.
