@@ -1,5 +1,5 @@
 from random import choice
-from typing import Iterable
+from typing import List, Iterable
 from dataclasses import dataclass
 from functools import cached_property
 import logging
@@ -11,7 +11,15 @@ VOWELS = 'aiueo'
 @dataclass
 class GenerateOptions:
     verbose: bool = False
-    depth: int = 0
+    stack: List['Node'] = None
+
+    def __post_init__(self):
+        if self.stack is None:
+            self.stack = []
+
+    @property
+    def depth(self) -> int:
+        return len(self.stack)
 
 
 class Node:
@@ -32,13 +40,14 @@ class Node:
             options = GenerateOptions(**kwargs)
         if options.verbose:
             print('  ' * options.depth + f"Generating: {self.name}")
-        options.depth += 1
+        options.stack.append(self)
         try:
             yield from self._generate(options)
         except Exception as ex:
             logging.exception(f"Error while generating {self.name}")
         finally:
-            options.depth -= 1
+            popped = options.stack.pop()
+            assert popped is self
 
     def _generate(self, options: GenerateOptions) -> Iterable[str]:
         raise NotImplementedError
@@ -64,30 +73,53 @@ class LiteralNode(Node):
         yield self.value
 
 
-class WeightedNode(Node):
-    def __init__(self, child: Node, weight: int):
-        super().__init__(f'<WEIGHT: {weight}>')
+class PassThroughNode(Node):
+    def __init__(self, name: str, child: Node):
+        super().__init__(name)
         self.child = Node.coerce(child)
-        self.weight = weight
 
     def _generate(self, options: GenerateOptions) -> Iterable[str]:
         yield from self.child.generate(options)
 
 
+class WeightedNode(PassThroughNode):
+    def __init__(self, child: Node, weight: int):
+        super().__init__(f'<WEIGHT: {weight}>', child)
+        self.weight = weight
+
+
+class MaxRecursionNode(PassThroughNode):
+    def __init__(self, check_node: Node, max_recursion: int = 1, child: Node = None):
+        super().__init__(f'<MAX_RECURSION: {max_recursion}>', child or check_node)
+        self.check_node = check_node
+        self.max_recursion = max_recursion
+
+    def check_recursion(self, options: GenerateOptions) -> bool:
+        recursion = sum(1 for node in options.stack if node is self.check_node)
+        if options.verbose:
+            print('  ' * options.depth + f"Recursion level for {self.check_node.name}: {recursion} (max: {self.max_recursion})")
+        ok = recursion < self.max_recursion
+        if not ok and options.verbose:
+            print('  ' * options.depth + f"...so, skipping {self.child.name}")
+        return ok
+
+
 class OneOfNode(MultiNode):
-    @cached_property
-    def choices(self) -> Iterable[Node]:
+    def get_choices(self, options: GenerateOptions) -> Iterable[Node]:
         choices = []
         for child in self.children:
             if isinstance(child, WeightedNode):
                 for i in range(child.weight):
-                    choices.append(child)
+                    choices.append(child.child)
+            elif isinstance(child, MaxRecursionNode):
+                if child.check_recursion(options):
+                    choices.append(child.child)
             else:
                 choices.append(child)
-        return tuple(choices)
+        return choices
 
     def _generate(self, options: GenerateOptions) -> Iterable[str]:
-        child = choice(self.choices)
+        child = choice(self.get_choices(options))
         if isinstance(child, str):
             yield child
         else:
@@ -185,7 +217,7 @@ COMPLEX_NOUN = OneOfNode('COMPLEX_NOUN')
 COMPLEX_NOUN.extend(
     WeightedNode(NOUN, 3),
     WeightedNode(QUALIFIED_NOUN, 3),
-    QUOTED_SENTENCE,
+    MaxRecursionNode(QUOTED_SENTENCE),
 )
 
 SUBJ.extend(
@@ -276,12 +308,17 @@ CONNECTOR = OneOfNode('CONNECTOR', (
     SeriesNode(None, (CONNECTOR_PUNCT, CONNECTOR_WORD)),
 ))
 
+CONNECTED_SENTENCE = SeriesNode('CONNECTED_SENTENCE', (
+    SENTENCE, CONNECTOR, SENTENCE))
+
+PARENTHESIZED_SENTENCE = SeriesNode('PARENTHESIZED_SENTENCE',
+    (SENTENCE, '(', SENTENCE, ')'))
+
 SENTENCE.extend(
     WeightedNode(SVO, 2),
     WeightedNode(SV, 2),
-    SeriesNode(None, (SENTENCE, CONNECTOR, SENTENCE)),
-    SeriesNode(None, (SENTENCE, CONNECTOR, SENTENCE)),
-    SeriesNode(None, (SENTENCE, '(', SENTENCE, ')')),
+    MaxRecursionNode(SENTENCE, 3, CONNECTED_SENTENCE),
+    MaxRecursionNode(PARENTHESIZED_SENTENCE, 1),
 )
 
 
@@ -289,7 +326,14 @@ def sentence_str(words: Iterable[str]) -> str:
     if not words:
         return ''
     s = ' '.join(words)
-    s = s[0].upper() + s[1:] + '.'
+
+    # Capitalize first letter
+    # (we may need to hunt for it past parentheses, quotation marks, etc)
+    for i, c in enumerate(s):
+        if c.isalnum():
+            s = s[:i] + s[i].upper() + s[i+1:]
+            break
+
     s = s.replace('( ', '(')
     s = s.replace(' )', ')')
     s = s.replace(' ,', ',')
@@ -297,4 +341,4 @@ def sentence_str(words: Iterable[str]) -> str:
     s = s.replace(' :', ':')
     s = s.replace('<< ', '"')
     s = s.replace(' >>', '"')
-    return s
+    return s + '.'
