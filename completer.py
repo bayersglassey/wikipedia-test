@@ -1,7 +1,8 @@
 from random import choice
-from typing import List, Iterable
+from typing import List, Iterable, Optional
 from dataclasses import dataclass
 from functools import cached_property
+from copy import copy
 import logging
 
 
@@ -22,9 +23,24 @@ class GenerateOptions:
         return len(self.stack)
 
 
+@dataclass
+class MatchOptions(GenerateOptions):
+    pass
+
+
+@dataclass
+class MatchResult:
+    node: 'Node'
+    confidence: float = 1
+    children: List['MatchResult'] = None
+
+
 class Node:
     def __init__(self, name: str):
-        self.name = name or f'<UNLABELED: {self.__class__.__name__}>'
+        self.name = name or '<UNLABELED>'
+
+    def __repr__(self):
+        return f'<{self.__class__.__name__} name={self.name!r}>'
 
     @staticmethod
     def coerce(value) -> 'Node':
@@ -52,6 +68,35 @@ class Node:
     def _generate(self, options: GenerateOptions) -> Iterable[str]:
         raise NotImplementedError
 
+    def match(self, options: MatchOptions = None, **kwargs) -> Iterable[MatchResult]:
+        if options is None:
+            options = MatchOptions(**kwargs)
+        if options.verbose:
+            print('  ' * options.depth + f"Start of matcher: {self.name}")
+        options = copy(options)
+        options.stack = options.stack.copy()
+        options.stack.append(self)
+        matcher = self._match(options)
+        matcher.send(None)
+
+        word = yield
+        try:
+            while True:
+                if options.verbose:
+                    print('  ' * options.depth + f"Matching {self.name} against: {word!r}")
+                match = matcher.send(word)
+                if options.verbose and match:
+                    print('  ' * options.depth + f"...matched {self.name} against: {word!r}")
+                word = yield match
+        except StopIteration:
+            if options.verbose:
+                print('  ' * options.depth + f"End of matcher: {self.name}")
+        except Exception as ex:
+            logging.exception(f"Error while matching {self.name}")
+
+    def _match(self, options: MatchOptions) -> Iterable[MatchResult]:
+        raise NotImplementedError
+
 
 class MultiNode(Node):
     def __init__(self, name: str, children: Iterable[Node] = ()):
@@ -63,14 +108,33 @@ class MultiNode(Node):
 
 
 class LiteralNode(Node):
-    def __init__(self, value: str):
-        super().__init__(f'<LITERAL: {value!r}>')
-        self.value = value
+    def __init__(self, word: str):
+        super().__init__(f'<LITERAL: {word!r}>')
+        self.word = word
 
     def _generate(self, options: GenerateOptions) -> Iterable[str]:
         if options.verbose:
-            print('  ' * options.depth + f"Word: {self.value!r}")
-        yield self.value
+            print('  ' * options.depth + f"Word: {self.word!r}")
+        yield self.word
+
+    def _match(self, options: MatchOptions) -> Iterable[MatchResult]:
+        word = yield
+        if word == self.word:
+            yield MatchResult(node=self)
+
+
+class LiteralOneOfNode(Node):
+    def __init__(self, name: str, words: Iterable[str]):
+        super().__init__(name)
+        self.words = frozenset(words)
+
+    def _generate(self, options: GenerateOptions) -> Iterable[str]:
+        yield choice(self.words)
+
+    def _match(self, options: MatchOptions) -> Iterable[MatchResult]:
+        word = yield
+        if word in self.words:
+            yield MatchResult(node=self)
 
 
 class PassThroughNode(Node):
@@ -80,6 +144,9 @@ class PassThroughNode(Node):
 
     def _generate(self, options: GenerateOptions) -> Iterable[str]:
         yield from self.child.generate(options)
+
+    def _match(self, options: MatchOptions) -> Iterable[MatchResult]:
+        yield from self.child.match(options)
 
 
 class WeightedNode(PassThroughNode):
@@ -103,6 +170,8 @@ class MaxRecursionNode(PassThroughNode):
             print('  ' * options.depth + f"...so, skipping {self.child.name}")
         return ok
 
+    # MAYBE TODO: override _match?..
+
 
 class OneOfNode(MultiNode):
     def get_choices(self, options: GenerateOptions) -> Iterable[Node]:
@@ -125,20 +194,59 @@ class OneOfNode(MultiNode):
         else:
             yield from child.generate(options)
 
+    def _match(self, options: MatchOptions) -> Iterable[MatchResult]:
+        word = yield
+        matches = []
+        for child in self.children:
+            matcher = child.match(options)
+            matcher.send(None)
+            try:
+                match = matcher.send(word)
+            except StopIteration:
+                continue
+            matcher.close()
+            matches.append(match)
+        if matches:
+            yield MatchResult(
+                node=self,
+                confidence=max(match.confidence for match in matches),
+                children=matches,
+            )
+
 
 class SeriesNode(MultiNode):
     def _generate(self, options: GenerateOptions) -> Iterable[str]:
         for child in self.children:
             yield from child.generate(options)
 
+    def _match(self, options: MatchOptions) -> Iterable[MatchResult]:
+        word = yield
+        for child in self.children:
+            matcher = child.match(options)
+            matcher.send(None)
+            # TODO: add a loop or `yield from` or something here...
+            # We need to exhaust each of our children's matchers before
+            # proceeding to next child!..
+            # But aren't there crazy edge cases there?.. like, what if
+            # child is a OneOfNode, and its children consume different
+            # numbers of words?..
+            # Don't we end up having to create all our matchers at the
+            # start, and then... keep sending each word to all of them
+            # until they're all exhausted?..
+            # But no, we can't send each word to all of them, because
+            # then they won't all end up being sent all the possible
+            # words... uhhhhhhhhhhhhhhhhh omfg this is complicated?..
+            try:
+                match = matcher.send(word)
+            except StopIteration:
+                break
+            matcher.close()
+            word = yield match
 
-SUBJ = OneOfNode('SUBJ')
-VERB = OneOfNode('VERB')
-OBJ = OneOfNode('OBJ')
 
 SENTENCE = OneOfNode('SENTENCE')
 
-SUBJ_PRONOUN = OneOfNode('SUBJ_PRONOUN', (
+SUBJ_PRONOUN = LiteralOneOfNode('SUBJ_PRONOUN', (
     'I',
     'you',
     'he',
@@ -151,7 +259,7 @@ SUBJ_PRONOUN = OneOfNode('SUBJ_PRONOUN', (
     'these',
 ))
 
-OBJ_PRONOUN = OneOfNode('OBJ_PRONOUN', (
+OBJ_PRONOUN = LiteralOneOfNode('OBJ_PRONOUN', (
     'me',
     'you',
     'him',
@@ -164,7 +272,7 @@ OBJ_PRONOUN = OneOfNode('OBJ_PRONOUN', (
     'these',
 ))
 
-NOUN = OneOfNode('NOUN', (
+NOUN = LiteralOneOfNode('NOUN', (
     'apple',
     'orange',
     'banana',
@@ -201,7 +309,7 @@ NOUN = OneOfNode('NOUN', (
     'drink',
 ))
 
-QUALIFIER = OneOfNode('QUALIFIER', (
+QUALIFIER = LiteralOneOfNode('QUALIFIER', (
     'the',
     'a',
     'no',
@@ -220,15 +328,15 @@ COMPLEX_NOUN.extend(
     MaxRecursionNode(QUOTED_SENTENCE),
 )
 
-SUBJ.extend(
+SUBJ = OneOfNode('SUBJ', (
     SUBJ_PRONOUN,
     COMPLEX_NOUN,
-)
+))
 
-OBJ.extend(
+OBJ = OneOfNode('OBJ', (
     OBJ_PRONOUN,
     COMPLEX_NOUN,
-)
+))
 
 VERB_WORDS = (
     'eat',
@@ -247,7 +355,7 @@ VERB_WORDS = (
     'grab',
 )
 
-VERB.extend(*VERB_WORDS)
+VERB = LiteralOneOfNode('VERB', VERB_WORDS)
 
 def past_tense(verb: str) -> str:
     last_letter = verb[-1]
@@ -258,6 +366,8 @@ def past_tense(verb: str) -> str:
     else:
         return verb + 'ed'
 
+PAST_VERB = LiteralOneOfNode('PAST_VERB', map(past_tense, VERB_WORDS))
+
 def ongoing_tense(verb: str) -> str:
     if len(verb) >= 2 and verb[-1] in VOWELS and verb[-2] not in VOWELS:
         # E.g. 'take' -> 'taking'
@@ -266,8 +376,7 @@ def ongoing_tense(verb: str) -> str:
         verb += verb[-1]
     return verb + 'ing'
 
-PAST_VERB = OneOfNode('PAST_VERB', map(past_tense, VERB_WORDS))
-ONGOING_VERB = OneOfNode('ONGOING_VERB', map(ongoing_tense, VERB_WORDS))
+ONGOING_VERB = LiteralOneOfNode('ONGOING_VERB', map(ongoing_tense, VERB_WORDS))
 
 COMPLEX_VERB = OneOfNode('COMPLEX_VERB', (
     VERB,
