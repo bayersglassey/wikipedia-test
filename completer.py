@@ -2,6 +2,21 @@ from random import choice
 from typing import List, Dict, Set, Tuple, Iterable, Sequence, Optional
 from dataclasses import dataclass
 
+"""
+
+    TODO: figure out the following:
+
+        # This was generated with COMMAND_OR_SENTENCE.generate()
+        words = 'sauce had sitted because fruit taked ( they had reached her and he pour us )'.split()
+
+        # ...so why doesn't this find any matches??
+        COMMAND_OR_SENTENCE.fullmatch(words, verbose=True)
+
+        # I assume this is indicating that MaxRecursionNode's logic is
+        # slightly different when matching vs when generating...
+
+"""
+
 
 @dataclass
 class GenerateOptions:
@@ -172,7 +187,7 @@ class LiteralNode(Node):
         word = options.next_word
         if word == self.word:
             if options.verbose:
-                options.log(f"Matched with: {word!r}")
+                options.log(f"Matched with: {word!r} <== !!!")
             return {MatchResult(
                 node=self,
                 start=options.start,
@@ -194,7 +209,7 @@ class LiteralOneOfNode(Node):
         word = options.next_word
         if word in self.words:
             if options.verbose:
-                options.log(f"Matched with: {word!r}")
+                options.log(f"Matched with: {word!r} <== !!!")
             return {MatchResult(
                 node=self,
                 start=options.start,
@@ -306,8 +321,6 @@ class SeriesNode(MultiNode):
 
 VOWELS = 'aiueo'
 
-SENTENCE = OneOfNode('SENTENCE')
-
 SUBJ_PRONOUN = LiteralOneOfNode('SUBJ_PRONOUN', (
     'I',
     'you',
@@ -381,6 +394,8 @@ QUALIFIER = LiteralOneOfNode('QUALIFIER', (
 
 QUALIFIED_NOUN = SeriesNode('QUALIFIED_NOUN', (QUALIFIER, NOUN))
 
+SENTENCE = OneOfNode('SENTENCE')
+
 QUOTED_SENTENCE = SeriesNode('QUOTED_SENTENCE', ('<<', SENTENCE, '>>'))
 
 COMPLEX_NOUN = OneOfNode('COMPLEX_NOUN')
@@ -401,6 +416,7 @@ OBJ = OneOfNode('OBJ', (
 ))
 
 VERB_WORDS = (
+    'is',
     'eat',
     'drink',
     'put',
@@ -420,6 +436,8 @@ VERB_WORDS = (
 VERB = LiteralOneOfNode('VERB', VERB_WORDS)
 
 def past_tense(verb: str) -> str:
+    if verb == 'is':
+        return 'was'
     last_letter = verb[-1]
     if last_letter in VOWELS:
         return verb + 'd'
@@ -431,6 +449,8 @@ def past_tense(verb: str) -> str:
 PAST_VERB = LiteralOneOfNode('PAST_VERB', map(past_tense, VERB_WORDS))
 
 def ongoing_tense(verb: str) -> str:
+    if verb == 'is':
+        return 'being'
     if len(verb) >= 2 and verb[-1] in VOWELS and verb[-2] not in VOWELS:
         # E.g. 'take' -> 'taking'
         verb = verb[:-1]
@@ -491,6 +511,39 @@ SENTENCE.extend(
     MaxRecursionNode(SENTENCE, 3, CONNECTED_SENTENCE),
     MaxRecursionNode(SENTENCE_WITH_ASIDE, 1),
 )
+
+IMPERATIVE = SeriesNode('IMPERATIVE', (VERB, OBJ))
+
+COMMAND = OneOfNode('COMMAND')
+
+COMMAND_CONNECTOR_WORD = LiteralOneOfNode('COMMAND_CONNECTOR_WORD', (
+    'and',
+    'but',
+    'however',
+    'then',
+))
+
+COMMAND_CONNECTOR = OneOfNode('COMMAND_CONNECTOR', (
+    COMMAND_CONNECTOR_WORD,
+    CONNECTOR_PUNCT,
+    SeriesNode(None, (CONNECTOR_PUNCT, COMMAND_CONNECTOR_WORD)),
+))
+
+CONNECTED_COMMAND = SeriesNode('CONNECTED_COMMAND', (
+    COMMAND, COMMAND_CONNECTOR, COMMAND))
+
+COMMAND.extend(
+    IMPERATIVE,
+    SeriesNode(None, ("please", IMPERATIVE)),
+    SeriesNode(None, ("don't", IMPERATIVE)),
+    MaxRecursionNode(COMMAND, 4, CONNECTED_COMMAND),
+    SeriesNode(None, (IMPERATIVE, CONNECTOR, SENTENCE)),
+)
+
+COMMAND_OR_SENTENCE = OneOfNode('COMMAND_OR_SENTENCE', (
+    COMMAND,
+    SENTENCE,
+))
 
 
 def words_to_sentence(words: Iterable[str]) -> str:
