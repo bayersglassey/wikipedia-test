@@ -392,6 +392,14 @@ QUALIFIER = LiteralOneOfNode('QUALIFIER', (
     'all',
 ))
 
+LOCATION = LiteralOneOfNode('LOCATION', (
+    'here',
+    'there',
+    'nowhere',
+    'everywhere',
+    'somewhere',
+))
+
 QUALIFIED_NOUN = SeriesNode('QUALIFIED_NOUN', (QUALIFIER, NOUN))
 
 SENTENCE = OneOfNode('SENTENCE')
@@ -412,6 +420,7 @@ SUBJ = OneOfNode('SUBJ', (
 
 OBJ = OneOfNode('OBJ', (
     OBJ_PRONOUN,
+    LOCATION,
     COMPLEX_NOUN,
 ))
 
