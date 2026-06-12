@@ -11,6 +11,18 @@ def _log(msg):
 
 
 CUR_FUNC = '_CUR_FUNC'
+NUMBERS = {
+    'zero': 0,
+    'no': 0,
+    'one': 1,
+    'a': 1,
+    'an': 1,
+    'the': 1,
+    'two': 2,
+    'three': 3,
+}
+NTH_NUMBERS = ('first', 'second', 'third', 'fourth')
+ARGNAMES = ('x', 'y', 'z')
 
 
 def instrument(func):
@@ -37,42 +49,6 @@ def instrument(func):
         return value
     return wrapped
 
-
-@instrument
-def is_even(x):
-    return x % 2 == 0
-
-@instrument
-def is_even(x):
-    while x > 0:
-        x -= 1
-    return x == 0
-
-@instrument
-def fac(n):
-    if n <= 1:
-        return 1
-    return n * fac(n - 1)
-
-@instrument
-def fib(n):
-    if n <= 1:
-        return n
-    return fib(n - 1) + fib(n - 2)
-
-
-NUMBERS = {
-    'zero': 0,
-    'no': 0,
-    'one': 1,
-    'a': 1,
-    'an': 1,
-    'the': 1,
-    'two': 2,
-    'three': 3,
-}
-NTH_NUMBERS = ('first', 'second', 'third', 'fourth')
-ARGNAMES = ('x', 'y', 'z')
 
 @instrument
 def parse_number(text):
