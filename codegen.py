@@ -4,7 +4,6 @@ from functools import wraps
 
 _depth = 0
 _verbose = False
-_funcname = None
 def _log(msg):
     if _verbose:
         print('  ' * _depth + msg)
@@ -52,6 +51,15 @@ def instrument(func):
 
 @instrument
 def parse_number(text):
+    """
+
+        >>> parse_number("12")
+        12
+
+        >>> parse_number("one")
+        1
+
+    """
     if re.match(r'-?\d+', text):
         return int(text)
     elif text in NUMBERS:
@@ -61,13 +69,28 @@ def parse_number(text):
 
 @instrument
 def parse_arg(line: str):
+    """
+
+        >>> parse_arg('it etc')
+        ('x', 'etc')
+
+        >>> parse_arg('the number etc')
+        ('x', 'etc')
+
+        >>> parse_arg('the second number etc')
+        ('y', ' etc')
+
+        >>> parse_arg('z etc')
+        ('z', ' etc')
+
+    """
     line = line.strip()
-    if match := re.match(r'it ', line):
+    if match := re.match(r'(it|the number) ', line):
         return ARGNAMES[0], line[match.end():]
     elif match := re.match('|'.join(ARGNAMES), line):
-        return match.group(1), line[match.end():]
-    elif match := re.match(r'(the )?({"|".join(NTH_NUMBERS)})? *number', line):
-        n = match.group(2) or 'first'
+        return match.group(), line[match.end():]
+    elif match := re.match(rf'(the )?({"|".join(NTH_NUMBERS)}) number', line):
+        n = match.group(2)
         n = NTH_NUMBERS.index(n)
         return ARGNAMES[n], line[match.end():]
     else:
@@ -75,10 +98,29 @@ def parse_arg(line: str):
 
 @instrument
 def parse_value(line: str):
+    """
+
+        >>> parse_value("-99 etc")
+        (-99, ' etc')
+
+        >>> parse_value("three etc")
+        (3, ' etc')
+
+        >>> parse_value("negative three etc")
+        (-3, ' etc')
+
+        >>> parse_value("the number etc")
+        ('x', 'etc')
+
+        >>> parse_value("the function passed one plus two etc")
+        ('_CUR_FUNC(1 + 2)', 'etc')
+
+    """
     line = line.strip()
     if match := re.match(r'-?\d+', line):
         return int(match.group()), line[match.end():]
     elif match := re.match(r"(the function|\w+) passed", line):
+        # NOTE: this should probably be moved into parse_expr...
         line = line[match.end():]
         name = match.group(1)
         if name == 'the function':
@@ -97,6 +139,27 @@ def parse_value(line: str):
 
 @instrument
 def parse_expr(line: str):
+    """
+
+        >>> parse_expr('one etc')
+        ('1', 'etc')
+
+        >>> parse_expr('one plus two etc')
+        ('1 + 2', 'etc')
+
+        >>> parse_expr('1 + 2 - x etc')
+        ('1 + 2 - x', 'etc')
+
+        >>> parse_expr('the third number decremented times three etc')
+        ('z - 1 * 3', 'etc')
+
+        >>> parse_expr('x less than y etc')
+        ('x < y', 'etc')
+
+        >>> parse_expr('x less than or equals y etc')
+        ('x <= y', 'etc')
+
+    """
     value, line = parse_value(line)
     parts = [value]
 
@@ -120,7 +183,9 @@ def parse_expr(line: str):
 @instrument
 def parse_binop(line: str):
     line = line.strip()
-    if match := re.match(r'plus ', line):
+    if match := re.match(r'([+\-*%<>=!]+) ', line):
+        return match.group(1), line[match.end():]
+    elif match := re.match(r'plus ', line):
         return '+', line[match.end():]
     elif match := re.match(r'minus ', line):
         return '-', line[match.end():]
@@ -141,10 +206,25 @@ def parse_binop(line: str):
 
 @instrument
 def parse_line(line: str):
+    """
+
+        >>> parse_line("Please define a function f taking 3 numbers etc")
+        ('def', ('f', ('x', 'y', 'z')), ' etc')
+
+        >>> parse_line("Define a function g taking two arguments etc")
+        ('def', ('g', ('x', 'y')), ' etc')
+
+        >>> parse_line("If x <= 3 then return five etc")
+        ('if', 'x <= 3', 'then return five etc')
+
+        >>> parse_line("Return x decremented etc")
+        ('return', 'x - 1', 'etc')
+
+    """
     line = line.lower().strip().replace(',', '')
     if match := re.match(r'please ', line):
         line = line[match.end():].strip()
-    if match := re.match(r'define.*?function (\w+).*?(taking|takes) +([a-z0-9]+)', line):
+    if match := re.match(r'define.*?function (\w+).*?(taking|takes) +([a-z0-9]+) (numbers?|arguments?)', line):
         line = line[match.end():]
         name = match.group(1)
         n_args = parse_number(match.group(3))
@@ -165,11 +245,23 @@ def parse_line(line: str):
 
 @instrument
 def parse(text: str):
+    """
+
+        >>> for parts in parse('''Define a function fac which takes a number.
+        ... If the number is less than or equal to 1, return 1.
+        ... Otherwise, return the number times the function, passed the number decremented.'''):
+        ...     print(parts)
+        [('def', ('fac', ('x',)))]
+        [('if', 'x <= 1'), ('return', '1')]
+        [('else', None), ('return', 'x * _CUR_FUNC(x - 1)')]
+
+
+    """
     parts = []
     for line in text.splitlines():
         line_parts = []
         while line:
-            result = parse_line(line.lower())
+            result = parse_line(line)
             if result:
                 tag, args, line = result
                 line_parts.append((tag, args))
@@ -182,7 +274,19 @@ def parse(text: str):
 
 @instrument
 def gen(parts) -> str:
-    global _funcname
+    """
+
+        >>> print(gen(parse('''Define a function fac which takes a number.
+        ... If the number is less than or equal to 1, return 1.
+        ... Otherwise, return the number times the function, passed the number decremented.''')))
+        def fac(x):
+          if x <= 1:
+            return 1
+          else:
+            return x * fac(x - 1)
+
+    """
+    _funcname = None
     lines = []
     def add_line(line: str):
         if _funcname:
