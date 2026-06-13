@@ -1,11 +1,12 @@
-from random import choice
+from random import choice, randint
 from typing import List, Iterable, Sequence, Optional
 from dataclasses import dataclass
+from itertools import count
 
 
 @dataclass
-class GenerateOptions:
-    """Options used by Node.generate()"""
+class BaseOptions:
+    """Options used by recursive Node algorithms"""
 
     verbose: bool = False
     max_depth: int = 100
@@ -25,11 +26,17 @@ class GenerateOptions:
 
 
 @dataclass
-class MatchOptions(GenerateOptions):
+class GenerateOptions(BaseOptions):
+    """Options used by Node.generate()"""
+
+
+@dataclass
+class MatchOptions(BaseOptions):
     """Options used by Node.match()"""
 
     words: Sequence[str] = None
     start: int = 0
+    include_literals: bool = True
 
     def __post_init__(self):
         super().__post_init__()
@@ -429,6 +436,72 @@ class OneOfNode(MultiNode):
         return matches
 
 
+class RepeatNode(MultiNode):
+    """Node which represents repeated matching of a child node.
+
+        A node which matches sequences of between 2 and 3 'x's:
+        >>> NODE = RepeatNode('NODE', 'x', 2, 3)
+        >>> len(NODE.fullmatch('x'.split()))
+        0
+        >>> len(NODE.fullmatch('x x'.split()))
+        1
+        >>> len(NODE.fullmatch('x x x'.split()))
+        1
+        >>> len(NODE.fullmatch('x x x x'.split()))
+        0
+
+        >>> from random import seed; seed(10)
+        >>> for i in range(5):
+        ...     print(f"Example {i+1}: " + ' '.join(NODE.generate()))
+        Example 1: x x
+        Example 2: x x x
+        Example 3: x x x
+        Example 4: x x
+        Example 5: x x
+
+    """
+
+    def __init__(self, name: str, child: Node, min_reps: int = 1, max_reps: Optional[int] = None):
+        super().__init__(name)
+        self.child = Node.coerce(child)
+        self.min_reps = min_reps
+        self.max_reps = max_reps
+
+    def _match(self, options: MatchOptions) -> List[MatchResult]:
+        matches = []
+        stacks = [()]
+        original_start = options.start
+        try:
+            for rep in count(1):
+                if not stacks:
+                    break
+                if self.max_reps is not None and rep > self.max_reps:
+                    break
+                new_stacks = []
+                for stack in stacks:
+                    start = stack[-1].end if stack else options.start
+                    options.start = start
+                    for match in self.child.match(options):
+                        new_stacks.append(stack + (match,))
+                if rep >= self.min_reps:
+                    matches.extend(MatchResult(
+                        node=self,
+                        words=options.words,
+                        start=stack[0].start,
+                        end=stack[-1].end,
+                        children=stack,
+                    ) for stack in new_stacks)
+                stacks = new_stacks
+        finally:
+            options.start = original_start
+        return matches
+
+    def _generate(self, options: GenerateOptions) -> Iterable[str]:
+        reps = randint(self.min_reps, self.max_reps or 5)
+        for i in range(reps):
+            yield from self.child.generate(options)
+
+
 class SeriesNode(MultiNode):
     """Node which represents a consecutive series of child nodes"""
 
@@ -455,7 +528,9 @@ class SeriesNode(MultiNode):
             words=options.words,
             start=stack[0].start,
             end=stack[-1].end,
-            children=stack,
+            children=stack if options.include_literals else [
+                child for child in stack
+                if not isinstance(child.node, LiteralNode)],
         ) for stack in stacks]
 
 
