@@ -54,7 +54,7 @@ class CalculatorLanguage:
 
     LITERAL = OneOfLiteralNode('LITERAL', ('-2', '-1', '0', '1', '2'))
     VARIABLE = OneOfLiteralNode('VARIABLE', VARNAMES)
-    BINARY_OP = OneOfLiteralNode('BINARY_OP', ('+', '-', '*'))
+    BINARY_OP = OneOfLiteralNode('BINARY_OP', ('+', '-'))
     EXPR = OneOfNode('EXPR')
     BINARY_EXPR = SeriesNode('BINARY_EXPR', (EXPR, BINARY_OP, EXPR))
     EXPR.extend(
@@ -124,7 +124,6 @@ class CalculatorRunner(TreeRunner):
         func = {
             '+': lambda x, y: x + y,
             '-': lambda x, y: x - y,
-            '*': lambda x, y: x * y,
         }[op]
         return func(x, y)
 
