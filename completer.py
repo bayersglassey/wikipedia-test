@@ -2,21 +2,14 @@ from random import choice
 from typing import List, Iterable, Sequence, Optional
 from dataclasses import dataclass
 
-"""
-
-    TODO: stick the words right on the MatchResult instances.
-    Then pprint and friends don't need the words passed in.
-
-"""
-
 
 @dataclass
 class GenerateOptions:
     """Options used by Node.generate()"""
 
     verbose: bool = False
-    stack: List['Node'] = None
     max_depth: int = 100
+    stack: List['Node'] = None
 
     def __post_init__(self):
         if self.stack is None:
@@ -60,6 +53,9 @@ class MatchResult:
 
     node: 'Node'
 
+    # The words we were parsed from.
+    words: Sequence[str]
+
     # Start & end indices into the list of words we were parsed from.
     # That is, words[self.start:self.end] is the sublist of words we
     # matched.
@@ -72,10 +68,10 @@ class MatchResult:
     def __hash__(self):
         return hash(id(self))
 
-    def pprint(self, words, *, depth=0):
+    def pprint(self, *, depth=0):
         if not self.children:
             # Leaf node
-            words_text = ' '.join(words[self.start: self.end])
+            words_text = ' '.join(self.words[self.start: self.end])
             if isinstance(self.node, LiteralNode):
                 print('  ' * depth + words_text)
             else:
@@ -84,13 +80,13 @@ class MatchResult:
             # Non-leaf node
             print('  ' * depth + f"{self.node.name}:")
             for child in self.children:
-                child.pprint(words, depth=depth+1)
+                child.pprint(depth=depth+1)
 
-    def prettystring(self, words, *, open='(', close=')', sep=' ') -> str:
+    def prettystring(self, *, open='(', close=')', sep=' ') -> str:
         def recurse(node, depth=0):
             if not node.children:
                 # Leaf node
-                return sep.join(words[node.start: node.end])
+                return sep.join(node.words[node.start: node.end])
             else:
                 # Non-leaf node
                 parts = []
@@ -164,7 +160,7 @@ class Node:
         is match.prettystring:
         >>> words = 'x + y + z'.split()
         >>> for i, match in enumerate(EXPR.fullmatch(words)):
-        ...     print(f"Match {i+1}: " + match.prettystring(words))
+        ...     print(f"Match {i+1}: " + match.prettystring())
         Match 1: x + (y + z)
         Match 2: (x + y) + z
 
@@ -172,7 +168,7 @@ class Node:
         >>> words = 'x + y + z'.split()
         >>> for i, match in enumerate(EXPR.fullmatch(words)):
         ...     print(f"=== Match {i+1}:")
-        ...     match.pprint(words)
+        ...     match.pprint()
         === Match 1:
         BINARY_EXPR:
           VARIABLE: x
@@ -261,10 +257,10 @@ class Node:
     def pprint_matches(self, words: List[str], *, oneline=False, **kwargs):
         for i, match in enumerate(self.fullmatch(words, **kwargs)):
             if oneline:
-                print(f"Match {i+1}: " + match.prettystring(words))
+                print(f"Match {i+1}: " + match.prettystring())
             else:
                 print(f"=== Match {i+1}:")
-                match.pprint(words)
+                match.pprint()
 
 
 class MultiNode(Node):
@@ -297,6 +293,7 @@ class LiteralNode(Node):
                 options.log(f"Matched with: {word!r} <== !!!")
             return [MatchResult(
                 node=self,
+                words=options.words,
                 start=options.start,
                 end=options.start + 1,
             )]
@@ -321,6 +318,7 @@ class OneOfLiteralNode(Node):
                 options.log(f"Matched with: {word!r} <== !!!")
             return [MatchResult(
                 node=self,
+                words=options.words,
                 start=options.start,
                 end=options.start + 1,
             )]
@@ -454,6 +452,7 @@ class SeriesNode(MultiNode):
             options.start = original_start
         return [MatchResult(
             node=self,
+            words=options.words,
             start=stack[0].start,
             end=stack[-1].end,
             children=stack,

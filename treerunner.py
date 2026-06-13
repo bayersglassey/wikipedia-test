@@ -20,7 +20,7 @@ class TreeRunner:
             if name:
                 actions[name] = v
 
-    def eval(self, match: MatchResult, words: List[str]):
+    def eval(self, match: MatchResult):
         name = match.node.name
         action = self._tree_runner_actions.get(name)
         if action is None:
@@ -29,7 +29,7 @@ class TreeRunner:
         self.log(f"Evaluating {name}")
         self._depth += 1
         try:
-            return action(self, match, words)
+            return action(self, match)
         finally:
             self._depth -= 1
 
@@ -104,22 +104,23 @@ class CalculatorRunner(TreeRunner):
         matches = CalculatorLanguage.STMT.fullmatch(words)
         if not matches:
             raise Exception("Couldn't parse calculator program")
-        self.eval(matches[0], words)
+        match = matches[0]
+        self.eval(match)
 
     @action('LITERAL')
-    def do_literal(self, match: MatchResult, words: List[str]):
-        return int(words[match.start])
+    def do_literal(self, match: MatchResult):
+        return int(match.words[match.start])
 
     @action('VARIABLE')
-    def do_variable(self, match: MatchResult, words: List[str]):
-        varname = words[match.start]
+    def do_variable(self, match: MatchResult):
+        varname = match.words[match.start]
         return self.vars[varname]
 
     @action('BINARY_EXPR')
-    def do_binary_expr(self, match: MatchResult, words: List[str]):
-        x = self.eval(match.children[0], words)
-        op = words[match.children[1].start]
-        y = self.eval(match.children[2], words)
+    def do_binary_expr(self, match: MatchResult):
+        x = self.eval(match.children[0])
+        op = match.words[match.children[1].start]
+        y = self.eval(match.children[2])
         func = {
             '+': lambda x, y: x + y,
             '-': lambda x, y: x - y,
@@ -128,26 +129,26 @@ class CalculatorRunner(TreeRunner):
         return func(x, y)
 
     @action('PRINT')
-    def do_print(self, match: MatchResult, words: List[str]):
-        value = self.eval(match.children[1], words)
+    def do_print(self, match: MatchResult):
+        value = self.eval(match.children[1])
         print(f"Calculator says: {value}")
 
     @action('SET')
-    def do_set(self, match: MatchResult, words: List[str]):
-        varname = words[match.children[1].start]
-        self.vars[varname] = self.eval(match.children[3], words)
+    def do_set(self, match: MatchResult):
+        varname = match.words[match.children[1].start]
+        self.vars[varname] = self.eval(match.children[3])
 
     @action('FOR')
-    def do_for(self, match: MatchResult, words: List[str]):
+    def do_for(self, match: MatchResult):
         # for VAR from I to J do STMT done
-        varname = words[match.children[1].start]
-        i = self.eval(match.children[3], words)
-        j = self.eval(match.children[5], words)
+        varname = match.words[match.children[1].start]
+        i = self.eval(match.children[3])
+        j = self.eval(match.children[5])
         for value in range(i, j + 1):
             self.vars[varname] = value
-            self.eval(match.children[7], words)
+            self.eval(match.children[7])
 
     @action('STMT_PAIR')
-    def do_stmt_pair(self, match: MatchResult, words: List[str]):
-        self.eval(match.children[0], words)
-        self.eval(match.children[1], words)
+    def do_stmt_pair(self, match: MatchResult):
+        self.eval(match.children[0])
+        self.eval(match.children[1])
