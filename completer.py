@@ -2,6 +2,13 @@ from random import choice
 from typing import List, Iterable, Sequence, Optional
 from dataclasses import dataclass
 
+"""
+
+    TODO: stick the words right on the MatchResult instances.
+    Then pprint and friends don't need the words passed in.
+
+"""
+
 
 @dataclass
 class GenerateOptions:
@@ -9,7 +16,7 @@ class GenerateOptions:
 
     verbose: bool = False
     stack: List['Node'] = None
-    max_depth: int = 50
+    max_depth: int = 100
 
     def __post_init__(self):
         if self.stack is None:
@@ -239,8 +246,8 @@ class Node:
             if fullmatch:
                 # Only retain full matches, not partial ones
                 end = len(options.words)
-                matches = {match for match in matches
-                    if match.end == end}
+                matches = [match for match in matches
+                    if match.end == end]
             if options.verbose and matches:
                 options.log(f"...found {len(matches)} matches!")
             return matches
@@ -468,5 +475,5 @@ class SimpleMathExample:
     EXPR.extend(
         VARIABLE,
         NUMBER,
-        MaxRecursionNode(BINARY_EXPR, 2),
+        MaxRecursionNode(BINARY_EXPR, 4),
     )
