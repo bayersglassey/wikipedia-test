@@ -1,7 +1,8 @@
+import re
 from random import choice, randint
-from typing import List, Iterable, Sequence, Optional
+from typing import List, Iterable, Sequence, Optional, Union
 from dataclasses import dataclass
-from itertools import count
+from itertools import count, islice
 
 
 @dataclass
@@ -321,6 +322,58 @@ class OneOfLiteralNode(Node):
     def _match(self, options: MatchOptions) -> List[MatchResult]:
         word = options.next_word
         if word in self.words:
+            if options.verbose:
+                options.log(f"Matched with: {word!r} <== !!!")
+            return [MatchResult(
+                node=self,
+                words=options.words,
+                start=options.start,
+                end=options.start + 1,
+            )]
+        else:
+            return []
+
+
+class RegexNode(Node):
+    """Node which matches words against a regex
+
+        >>> NUMBER = RegexNode('NUMBER', r'-?[1-9][0-9]*')
+
+        >>> len(NUMBER.fullmatch(['120']))
+        1
+        >>> len(NUMBER.fullmatch(['-120']))
+        1
+        >>> len(NUMBER.fullmatch(['012']))
+        0
+        >>> len(NUMBER.fullmatch(['hello']))
+        0
+
+        >>> from random import seed; seed(20)
+        >>> for i in range(5):
+        ...     print(f"Example {i+1}: " + ' '.join(NUMBER.generate()))
+        Example 1: 61
+        Example 2: -41
+        Example 3: -71
+        Example 4: -5
+        Example 5: 9
+
+    """
+
+    def __init__(self, name: str, pattern: Union[str, re.Pattern]):
+        super().__init__(name)
+        self.pattern = re.compile(pattern)
+
+    def _generate(self, options: GenerateOptions) -> Iterable[str]:
+        import sre_yield
+        if options.verbose:
+            options.log(f"Regex: {self.pattern}")
+        possible_words = sre_yield.AllStrings(self.pattern.pattern)
+        for word in islice(possible_words, randint(1, 50)): pass
+        yield word
+
+    def _match(self, options: MatchOptions) -> List[MatchResult]:
+        word = options.next_word
+        if self.pattern.fullmatch(word):
             if options.verbose:
                 options.log(f"Matched with: {word!r} <== !!!")
             return [MatchResult(

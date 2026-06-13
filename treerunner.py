@@ -1,4 +1,5 @@
 from typing import Union
+from collections import defaultdict
 
 from completer import *
 
@@ -207,16 +208,14 @@ class CalculatorLanguage:
     The root node of the language is BLOCK.
 
         >>> CalculatorLanguage.BLOCK.pprint_matches(
-        ...     'set x = 0 for y from 0 to 2 do set x = x + y done'.split(),
+        ...     'set x = 0 for i = 0 to 2 do set x = x + i done'.split(),
         ...     oneline=True)
-        Match 1: (set x = 0) (for y from 0 to 2 do ((set x = (x + y))) done)
+        Match 1: (set x = 0) (for i = 0 to 2 do ((set x = (x + i))) done)
 
     """
 
-    VARNAMES = ('x', 'y', 'z')
-
-    LITERAL = OneOfLiteralNode('LITERAL', ('-2', '-1', '0', '1', '2'))
-    VARIABLE = OneOfLiteralNode('VARIABLE', VARNAMES)
+    LITERAL = RegexNode('LITERAL', r'0|-?[1-9][0-9]*')
+    VARIABLE = RegexNode('VARIABLE', '[a-z]')
     BINARY_OP = OneOfLiteralNode('BINARY_OP', ('+', '-'))
     VALUE = OneOfNode('VALUE', (LITERAL, VARIABLE))
     EXPR = OneOfNode('EXPR')
@@ -228,15 +227,15 @@ class CalculatorLanguage:
         SeriesNode('PRINT', ('print', EXPR)),
         SeriesNode('SET', ('set', VARIABLE, '=', EXPR)),
         SeriesNode('FOR', (
-            'for', VARIABLE, 'from', EXPR, 'to', EXPR,
+            'for', VARIABLE, '=', EXPR, 'to', EXPR,
             'do', BLOCK, 'done',
         )),
     )
 
     PROG1 = """
         set x = 0
-        for y from 1 to 2 + 2 + 1 do
-            set x = x + y
+        for y = 1 to 5 do
+            set x = x + y + 1000
             print x
         done
     """
@@ -248,17 +247,17 @@ class CalculatorRunner(TreeRunner):
 
         >>> runner = CalculatorRunner()
         >>> runner.run(CalculatorLanguage.PROG1)
-        Calculator says: 1
-        Calculator says: 3
-        Calculator says: 6
-        Calculator says: 10
-        Calculator says: 15
+        Calculator says: 1001
+        Calculator says: 2003
+        Calculator says: 3006
+        Calculator says: 4010
+        Calculator says: 5015
 
     """
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        self.vars = {k: 0 for k in CalculatorLanguage.VARNAMES}
+        self.vars = defaultdict(int)
 
     def run(self, prog: str):
         words = prog.split()
