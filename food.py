@@ -79,6 +79,7 @@ NOUN = LiteralOneOfNode('NOUN', (
     'utensil',
     'food',
     'drink',
+    'trees',
 ))
 
 QUALIFIER = LiteralOneOfNode('QUALIFIER', (
@@ -96,6 +97,8 @@ LOCATION = LiteralOneOfNode('LOCATION', (
     'everywhere',
     'somewhere',
 ))
+
+COMPLEX_LOCATION = OneOfNode('COMPLEX_LOCATION')
 
 QUALIFIED_NOUN = SeriesNode('QUALIFIED_NOUN', (QUALIFIER, NOUN))
 
@@ -117,9 +120,23 @@ SUBJ = OneOfNode('SUBJ', (
 
 OBJ = OneOfNode('OBJ', (
     OBJ_PRONOUN,
-    LOCATION,
     COMPLEX_NOUN,
+    COMPLEX_LOCATION,
 ))
+
+COMPLEX_LOCATION_CONNECTOR = LiteralOneOfNode('COMPLEX_LOCATION_CONNECTOR', (
+    'to',
+    'by',
+    'into',
+    'towards',
+    'through',
+    'throughout',
+))
+
+COMPLEX_LOCATION.extend(
+    LOCATION,
+    SeriesNode(None, (COMPLEX_LOCATION_CONNECTOR, OBJ)),
+)
 
 VERB_WORDS = (
     'is',
@@ -137,6 +154,8 @@ VERB_WORDS = (
     'sit',
     'stand',
     'grab',
+    'walk',
+    'rustle',
 )
 
 VERB = LiteralOneOfNode('VERB', VERB_WORDS)
@@ -182,6 +201,14 @@ SV = SeriesNode('SV', (
     SUBJ,
     COMPLEX_VERB,
 ))
+VO = SeriesNode('VO', (
+    COMPLEX_VERB,
+    OBJ,
+))
+
+COMPLEX_NOUN.extend(
+    SeriesNode('NOUN_WITH_WHICH', (QUALIFIED_NOUN, 'which', OneOfNode(None, (COMPLEX_VERB, VO)))),
+)
 
 CONNECTOR_PUNCT = LiteralOneOfNode('CONNECTOR_PUNCT', (
     ',',
@@ -216,6 +243,11 @@ SENTENCE.extend(
     WeightedNode(SV, 2),
     MaxRecursionNode(SENTENCE, 3, CONNECTED_SENTENCE),
     MaxRecursionNode(SENTENCE_WITH_ASIDE, 1),
+    SeriesNode('SENTENCE_WITH_WHICH', (
+        OneOfNode(None, (SVO, VO)),
+        'which',
+        OneOfNode(None, (COMPLEX_VERB, VO)),
+    )),
 )
 
 IMPERATIVE = SeriesNode('IMPERATIVE', (VERB, OBJ))
@@ -278,3 +310,8 @@ def sentence_to_words(text: str) -> List[str]:
     # TODO: uncapitalize first letter, split punctuation, etc.
     # If possible, this should be the inverse of words_to_sentence.
     return words
+
+def pprint_matches(words, node=SENTENCE, **kwargs):
+    for i, match in enumerate(node.fullmatch(words, **kwargs)):
+        print(f"=== MATCH {i+1}:")
+        match.pprint(words)
