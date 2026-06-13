@@ -1,25 +1,12 @@
 from random import choice
-from typing import List, Dict, Set, Tuple, Iterable, Sequence, Optional
+from typing import List, Iterable, Sequence, Optional
 from dataclasses import dataclass
-
-"""
-
-    TODO: figure out the following:
-
-        # This was generated with COMMAND_OR_SENTENCE.generate()
-        words = 'sauce had sitted because fruit taked ( they had reached her and he pour us )'.split()
-
-        # ...so why doesn't this find any matches??
-        COMMAND_OR_SENTENCE.fullmatch(words, verbose=True)
-
-        # I assume this is indicating that MaxRecursionNode's logic is
-        # slightly different when matching vs when generating...
-
-"""
 
 
 @dataclass
 class GenerateOptions:
+    """Options used by Node.generate()"""
+
     verbose: bool = False
     stack: List['Node'] = None
     max_depth: int = 50
@@ -39,16 +26,15 @@ class GenerateOptions:
 
 @dataclass
 class MatchOptions(GenerateOptions):
+    """Options used by Node.match()"""
+
     words: Sequence[str] = None
     start: int = 0
-    cache: Dict[Tuple['None', int], 'MatchResult'] = None
 
     def __post_init__(self):
         super().__post_init__()
         if self.words is None:
             raise Exception("Missing argument: 'words'")
-        if self.cache is None:
-            self.cache = {}
 
     @property
     def next_word(self) -> Optional[str]:
@@ -60,28 +46,145 @@ class MatchOptions(GenerateOptions):
 
 @dataclass
 class MatchResult:
+    """Result of matching a Node against a list of words.
+    The results form a tree, matching the tree structure of the Node.
+    In particular, a SeriesNode produces matches with one child per child
+    of the SeriesNode."""
+
     node: 'Node'
+
+    # Start & end indices into the list of words we were parsed from.
+    # That is, words[self.start:self.end] is the sublist of words we
+    # matched.
     start: int
     end: int
+
+    # If not self.children, this is a leaf node.
     children: Sequence['MatchResult'] = None
 
     def __hash__(self):
         return hash(id(self))
 
     def pprint(self, words, *, depth=0):
-        if self.children is None:
+        if not self.children:
+            # Leaf node
             words_text = ' '.join(words[self.start: self.end])
             if isinstance(self.node, LiteralNode):
                 print('  ' * depth + words_text)
             else:
                 print('  ' * depth + f"{self.node.name}: {words_text}")
         else:
+            # Non-leaf node
             print('  ' * depth + f"{self.node.name}:")
             for child in self.children:
                 child.pprint(words, depth=depth+1)
 
+    def prettystring(self, words, *, open='(', close=')', sep=' ') -> str:
+        def recurse(node, depth=0):
+            if not node.children:
+                # Leaf node
+                return sep.join(words[node.start: node.end])
+            else:
+                # Non-leaf node
+                parts = []
+                for child in node.children:
+                    part = recurse(child, depth+1)
+                    if child.end - child.start > 1:
+                        part = open + part + close
+                    parts.append(part)
+                return ' '.join(parts)
+        return recurse(self)
+
 
 class Node:
+    """Node of a recursive language definition.
+    The base class is Node, and there are subclasses for various kinds of
+    leaf node (e.g. LiteralNode) and branch node (e.g. OneOfNode, SeriesNode).
+
+    A Node can be used in two main ways:
+        * Generating a random sentence of the language with Node.generate()
+        * Matching a list of words against the language with Node.match()
+
+    Example:
+
+        We are going to define a language of simple math expressions.
+        >>> VARIABLE = OneOfLiteralNode('VARIABLE', ('x', 'y', 'z'))
+        >>> NUMBER = OneOfLiteralNode('NUMBER', ('1', '2', '3'))
+        >>> BINARY_OP = OneOfLiteralNode('BINARY_OP', ('+', '-', '*'))
+
+        We are defining EXPR without any children here, so that it can be
+        recursive: its children will refer to it.
+        We will therefore add its children later, after they've been defined.
+        >>> EXPR = OneOfNode('EXPR')
+
+        >>> BINARY_EXPR = SeriesNode('BINARY_EXPR', (
+        ...     EXPR,
+        ...     BINARY_OP,
+        ...     EXPR,
+        ... ))
+
+        We now use .extend() to populate the children of EXPR.
+        Note the MaxRecursionNode, used to limit how many BINARY_EXPR nodes
+        can appear in a single chain of a valid parse tree.
+        >>> EXPR.extend(
+        ...     VARIABLE,
+        ...     NUMBER,
+        ...     MaxRecursionNode(BINARY_EXPR, 4),
+        ... )
+
+        Now we have a language definition whose root node is EXPR.
+        We can use it to randomly generate simple math expressions:
+        >>> from random import seed; seed(10)
+        >>> for i in range(5):
+        ...     print(f"Example {i+1}: " + ' '.join(EXPR.generate()))
+        Example 1: y - x - 2
+        Example 2: x * 2
+        Example 3: x
+        Example 4: 1 - z
+        Example 5: 2
+
+        ...and we can match math expressions against it, returning a set of
+        possible matches:
+        >>> len(EXPR.fullmatch('1 + 2'.split()))
+        1
+        >>> len(EXPR.fullmatch('+ -'.split()))
+        0
+        >>> len(EXPR.fullmatch('x + y + z'.split()))
+        2
+
+        Each match is essentially a parse tree.
+        These trees can be visualized in a couple of ways; the simplest
+        is match.prettystring:
+        >>> words = 'x + y + z'.split()
+        >>> for i, match in enumerate(EXPR.fullmatch(words)):
+        ...     print(f"Match {i+1}: " + match.prettystring(words))
+        Match 1: x + (y + z)
+        Match 2: (x + y) + z
+
+        ...a more complex parse tree visualization is given by match.pprint:
+        >>> words = 'x + y + z'.split()
+        >>> for i, match in enumerate(EXPR.fullmatch(words)):
+        ...     print(f"=== Match {i+1}:")
+        ...     match.pprint(words)
+        === Match 1:
+        BINARY_EXPR:
+          VARIABLE: x
+          BINARY_OP: +
+          BINARY_EXPR:
+            VARIABLE: y
+            BINARY_OP: +
+            VARIABLE: z
+        === Match 2:
+        BINARY_EXPR:
+          BINARY_EXPR:
+            VARIABLE: x
+            BINARY_OP: +
+            VARIABLE: y
+          BINARY_OP: +
+          VARIABLE: z
+
+    """
+
     def __init__(self, name: str):
         self.name = name or '<UNLABELED>'
 
@@ -97,14 +200,14 @@ class Node:
         else:
             return TypeError(type(value))
 
-    def generate(self, options: GenerateOptions = None, **kwargs) -> Iterable[str]:
+    def generate(self, options: GenerateOptions = None, **kwargs) -> List[str]:
         if options is None:
             options = GenerateOptions(**kwargs)
         if options.verbose:
             options.log(f"Generating: {self.name}")
         options.stack.append(self)
         try:
-            yield from self._generate(options)
+            return list(self._generate(options))
         finally:
             popped = options.stack.pop()
             assert popped is self
@@ -112,10 +215,10 @@ class Node:
     def _generate(self, options: GenerateOptions) -> Iterable[str]:
         raise NotImplementedError
 
-    def fullmatch(self, options: MatchOptions = None, **kwargs) -> Set[MatchResult]:
+    def fullmatch(self, options: MatchOptions = None, **kwargs) -> List[MatchResult]:
         return self.match(options, fullmatch=True, **kwargs)
 
-    def match(self, options: MatchOptions = None, fullmatch=False, **kwargs) -> Set[MatchResult]:
+    def match(self, options: MatchOptions = None, fullmatch=False, **kwargs) -> List[MatchResult]:
         if options is None:
             options = MatchOptions(**kwargs)
         elif isinstance(options, (list, tuple)):
@@ -126,21 +229,7 @@ class Node:
         if options.next_word is None:
             if options.verbose:
                 options.log("...end of words!")
-            return set()
-
-        cache_key = (self, options.start)
-        if cache_key in options.cache:
-            if options.verbose:
-                options.log("...found in cache!")
-            return options.cache[cache_key]
-
-        # TODO: figure out whether we can add our matches to the cache
-        # right now as an empty set, so we can get cache hits while recursing,
-        # and then populate our set of matches once we know what the matches
-        # are below.
-        # The issue with this would be if there's a cache hit before cache
-        # entry is fully populated, and some logic tries to look inside the
-        # cache entry...
+            return []
 
         options.stack.append(self)
         try:
@@ -154,17 +243,26 @@ class Node:
                     if match.end == end}
             if options.verbose and matches:
                 options.log(f"...found {len(matches)} matches!")
-            options.cache[cache_key] = matches
             return matches
         finally:
             popped = options.stack.pop()
             assert popped is self
 
-    def _match(self, options: MatchOptions) -> Set[MatchResult]:
+    def _match(self, options: MatchOptions) -> List[MatchResult]:
         raise NotImplementedError
+
+    def pprint_matches(self, words: List[str], *, oneline=False, **kwargs):
+        for i, match in enumerate(self.fullmatch(words, **kwargs)):
+            if oneline:
+                print(f"Match {i+1}: " + match.prettystring(words))
+            else:
+                print(f"=== Match {i+1}:")
+                match.pprint(words)
 
 
 class MultiNode(Node):
+    """Base class for nodes with children"""
+
     def __init__(self, name: str, children: Iterable[Node] = ()):
         super().__init__(name)
         self.children = tuple(Node.coerce(child) for child in children)
@@ -174,6 +272,8 @@ class MultiNode(Node):
 
 
 class LiteralNode(Node):
+    """Node which matches a single, specific word"""
+
     def __init__(self, word: str):
         super().__init__(f'<LITERAL: {word!r}>')
         self.word = word
@@ -183,21 +283,23 @@ class LiteralNode(Node):
             options.log(f"Word: {self.word!r}")
         yield self.word
 
-    def _match(self, options: MatchOptions) -> Set[MatchResult]:
+    def _match(self, options: MatchOptions) -> List[MatchResult]:
         word = options.next_word
         if word == self.word:
             if options.verbose:
                 options.log(f"Matched with: {word!r} <== !!!")
-            return {MatchResult(
+            return [MatchResult(
                 node=self,
                 start=options.start,
                 end=options.start + 1,
-            )}
+            )]
         else:
-            return set()
+            return []
 
 
-class LiteralOneOfNode(Node):
+class OneOfLiteralNode(Node):
+    """Node which matches one of a set of specific words"""
+
     def __init__(self, name: str, words: Iterable[str]):
         super().__init__(name)
         self.words = tuple(words)
@@ -205,21 +307,23 @@ class LiteralOneOfNode(Node):
     def _generate(self, options: GenerateOptions) -> Iterable[str]:
         yield choice(self.words)
 
-    def _match(self, options: MatchOptions) -> Set[MatchResult]:
+    def _match(self, options: MatchOptions) -> List[MatchResult]:
         word = options.next_word
         if word in self.words:
             if options.verbose:
                 options.log(f"Matched with: {word!r} <== !!!")
-            return {MatchResult(
+            return [MatchResult(
                 node=self,
                 start=options.start,
                 end=options.start + 1,
-            )}
+            )]
         else:
-            return set()
+            return []
 
 
 class PassThroughNode(Node):
+    """Base class for nodes which wrap a single child node"""
+
     def __init__(self, name: str, child: Node):
         super().__init__(name)
         self.child = Node.coerce(child)
@@ -227,11 +331,14 @@ class PassThroughNode(Node):
     def _generate(self, options: GenerateOptions) -> Iterable[str]:
         yield from self.child.generate(options)
 
-    def _match(self, options: MatchOptions) -> Set[MatchResult]:
+    def _match(self, options: MatchOptions) -> List[MatchResult]:
         return self.child.match(options)
 
 
 class WeightedNode(PassThroughNode):
+    """Node which wraps a single child node, "weighting" it, i.e.
+    increasing the probability that it will be chosen by OneOfNode"""
+
     def __init__(self, child: Node, weight: int):
         super().__init__(f'<WEIGHT: {weight}>', child)
         self.weight = weight
@@ -239,37 +346,65 @@ class WeightedNode(PassThroughNode):
     # MAYBE TODO: override _match?.. add MatchResult.weight or something?..
 
 
-class MaxRecursionNode(PassThroughNode):
+class MaxRecursionNode(Node):
+    """Node which limits the amount of recursion.
+
+    Example:
+
+        Simple recursive language, limited to 2 levels of recursion.
+        That is, there can be at most 2 instances of EXPR above REC in
+        a parse tree.
+        >>> EXPR = OneOfNode('EXPR')
+        >>> EXPR.extend(
+        ...     'x',
+        ...     MaxRecursionNode(EXPR, 2, SeriesNode('REC', ('rec', EXPR))),
+        ... )
+
+        One and two instances of REC in the parse tree are okay...
+        >>> EXPR.pprint_matches('rec x'.split(), oneline=True)
+        Match 1: rec x
+        >>> EXPR.pprint_matches('rec rec x'.split(), oneline=True)
+        Match 1: rec (rec x)
+
+        ...but not 3 instances of REC!
+        >>> EXPR.pprint_matches('rec rec rec x'.split(), oneline=True)
+
+    """
+
     def __init__(self, check_node: Node, max_recursion: int = 1, child: Node = None):
-        super().__init__(f'<MAX_RECURSION: {max_recursion}>', child or check_node)
+        super().__init__(f'<MAX_RECURSION: {max_recursion}>')
         self.check_node = check_node
         self.max_recursion = max_recursion
+        self.child = child or check_node
 
     def check_recursion(self, options: GenerateOptions) -> bool:
         recursion = sum(1 for node in options.stack if node is self.check_node)
         if options.verbose:
             options.log(f"Recursion level for {self.check_node.name}: {recursion} (max: {self.max_recursion})")
-        ok = recursion < self.max_recursion
+        ok = recursion <= self.max_recursion
         if not ok and options.verbose:
             options.log(f"...so, skipping {self.child.name}")
         return ok
 
-    def _match(self, options: MatchOptions) -> Set[MatchResult]:
+    def _generate(self, options: GenerateOptions) -> Iterable[str]:
+        if self.check_recursion(options):
+            yield from self.child.generate(options)
+
+    def _match(self, options: MatchOptions) -> List[MatchResult]:
         if self.check_recursion(options):
             return self.child.match(options)
         else:
-            return set()
+            return []
 
 
 class OneOfNode(MultiNode):
+    """Node which represents a set of possible child nodes"""
+
     def get_choices(self, options: GenerateOptions) -> Iterable[Node]:
         choices = []
         for child in self.children:
             if isinstance(child, WeightedNode):
                 for i in range(child.weight):
-                    choices.append(child.child)
-            elif isinstance(child, MaxRecursionNode):
-                if child.check_recursion(options):
                     choices.append(child.child)
             else:
                 choices.append(child)
@@ -282,19 +417,21 @@ class OneOfNode(MultiNode):
         else:
             yield from child.generate(options)
 
-    def _match(self, options: MatchOptions) -> Set[MatchResult]:
-        matches = set()
+    def _match(self, options: MatchOptions) -> List[MatchResult]:
+        matches = []
         for child in self.children:
-            matches.update(child.match(options))
+            matches.extend(child.match(options))
         return matches
 
 
 class SeriesNode(MultiNode):
+    """Node which represents a consecutive series of child nodes"""
+
     def _generate(self, options: GenerateOptions) -> Iterable[str]:
         for child in self.children:
             yield from child.generate(options)
 
-    def _match(self, options: MatchOptions) -> Set[MatchResult]:
+    def _match(self, options: MatchOptions) -> List[MatchResult]:
         stacks = [()]
         original_start = options.start
         try:
@@ -308,12 +445,28 @@ class SeriesNode(MultiNode):
                 stacks = new_stacks
         finally:
             options.start = original_start
-        return {
-            MatchResult(
-                node=self,
-                start=stack[0].start,
-                end=stack[-1].end,
-                children=stack,
-            )
-            for stack in stacks
-        }
+        return [MatchResult(
+            node=self,
+            start=stack[0].start,
+            end=stack[-1].end,
+            children=stack,
+        ) for stack in stacks]
+
+
+class SimpleMathExample:
+    """Defines a simple language of math expressions, for testing purposes"""
+
+    VARIABLE = OneOfLiteralNode('VARIABLE', ('x', 'y', 'z'))
+    NUMBER = OneOfLiteralNode('NUMBER', ('1', '2', '3'))
+    BINARY_OP = OneOfLiteralNode('BINARY_OP', ('+', '-', '*'))
+    EXPR = OneOfNode('EXPR')
+    BINARY_EXPR = SeriesNode('BINARY_EXPR', (
+        EXPR,
+        BINARY_OP,
+        EXPR,
+    ))
+    EXPR.extend(
+        VARIABLE,
+        NUMBER,
+        MaxRecursionNode(BINARY_EXPR, 2),
+    )

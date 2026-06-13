@@ -2,23 +2,28 @@ from completer import *
 
 """
 
-    TODO: figure out the following:
+    TODO:
 
-        # This was generated with COMMAND_OR_SENTENCE.generate()
-        words = 'sauce had sitted because fruit taked ( they had reached her and he pour us )'.split()
+        It's apparently possible for SENTENCE to match some words which
+        contain the pair '(', ')':
 
-        # ...so why doesn't this find any matches??
-        COMMAND_OR_SENTENCE.fullmatch(words, verbose=True)
+            In [5]: for i in range(5):
+               ...:     words = SENTENCE.generate()
+               ...:     print(words)
+               ...:     print(words_to_sentence(words))
+               ...:     SENTENCE.pprint_matches(words, oneline=True)
 
-        # I assume this is indicating that MaxRecursionNode's logic is
-        # slightly different when matching vs when generating...
+            ['some', 'fruit', 'will', 'pour', '(', '<<', 'she', 'will', 'sit', 'here', '(', ')', '>>', 'eat', 'you', 'into', 'the', 'person', ')']
+            Some fruit will pour ("she will sit here ()" eat you into the person).
+
+            ...etc...
 
 """
 
 
 VOWELS = 'aiueo'
 
-SUBJ_PRONOUN = LiteralOneOfNode('SUBJ_PRONOUN', (
+SUBJ_PRONOUN = OneOfLiteralNode('SUBJ_PRONOUN', (
     'I',
     'you',
     'he',
@@ -31,7 +36,7 @@ SUBJ_PRONOUN = LiteralOneOfNode('SUBJ_PRONOUN', (
     'these',
 ))
 
-OBJ_PRONOUN = LiteralOneOfNode('OBJ_PRONOUN', (
+OBJ_PRONOUN = OneOfLiteralNode('OBJ_PRONOUN', (
     'me',
     'you',
     'him',
@@ -44,7 +49,7 @@ OBJ_PRONOUN = LiteralOneOfNode('OBJ_PRONOUN', (
     'these',
 ))
 
-NOUN = LiteralOneOfNode('NOUN', (
+NOUN = OneOfLiteralNode('NOUN', (
     'apple',
     'orange',
     'banana',
@@ -82,7 +87,7 @@ NOUN = LiteralOneOfNode('NOUN', (
     'trees',
 ))
 
-QUALIFIER = LiteralOneOfNode('QUALIFIER', (
+QUALIFIER = OneOfLiteralNode('QUALIFIER', (
     'the',
     'a',
     'no',
@@ -90,7 +95,7 @@ QUALIFIER = LiteralOneOfNode('QUALIFIER', (
     'all',
 ))
 
-LOCATION = LiteralOneOfNode('LOCATION', (
+LOCATION = OneOfLiteralNode('LOCATION', (
     'here',
     'there',
     'nowhere',
@@ -124,7 +129,7 @@ OBJ = OneOfNode('OBJ', (
     COMPLEX_LOCATION,
 ))
 
-COMPLEX_LOCATION_CONNECTOR = LiteralOneOfNode('COMPLEX_LOCATION_CONNECTOR', (
+COMPLEX_LOCATION_CONNECTOR = OneOfLiteralNode('COMPLEX_LOCATION_CONNECTOR', (
     'to',
     'by',
     'into',
@@ -140,6 +145,7 @@ COMPLEX_LOCATION.extend(
 
 VERB_WORDS = (
     'is',
+    'go',
     'eat',
     'drink',
     'put',
@@ -154,15 +160,19 @@ VERB_WORDS = (
     'sit',
     'stand',
     'grab',
+    'leave',
+    'enter',
     'walk',
     'rustle',
 )
 
-VERB = LiteralOneOfNode('VERB', VERB_WORDS)
+VERB = OneOfLiteralNode('VERB', VERB_WORDS)
 
 def past_tense(verb: str) -> str:
     if verb == 'is':
         return 'was'
+    elif verb == 'go':
+        return 'went'
     last_letter = verb[-1]
     if last_letter in VOWELS:
         return verb + 'd'
@@ -171,7 +181,7 @@ def past_tense(verb: str) -> str:
     else:
         return verb + 'ed'
 
-PAST_VERB = LiteralOneOfNode('PAST_VERB', map(past_tense, VERB_WORDS))
+PAST_VERB = OneOfLiteralNode('PAST_VERB', map(past_tense, VERB_WORDS))
 
 def ongoing_tense(verb: str) -> str:
     if verb == 'is':
@@ -183,7 +193,7 @@ def ongoing_tense(verb: str) -> str:
         verb += verb[-1]
     return verb + 'ing'
 
-ONGOING_VERB = LiteralOneOfNode('ONGOING_VERB', map(ongoing_tense, VERB_WORDS))
+ONGOING_VERB = OneOfLiteralNode('ONGOING_VERB', map(ongoing_tense, VERB_WORDS))
 
 COMPLEX_VERB = OneOfNode('COMPLEX_VERB', (
     VERB,
@@ -197,6 +207,12 @@ SVO = SeriesNode('SVO', (
     COMPLEX_VERB,
     OBJ,
 ))
+SVOO = SeriesNode('SVOO', (
+    SUBJ,
+    COMPLEX_VERB,
+    OBJ,
+    OBJ,
+))
 SV = SeriesNode('SV', (
     SUBJ,
     COMPLEX_VERB,
@@ -207,17 +223,21 @@ VO = SeriesNode('VO', (
 ))
 
 COMPLEX_NOUN.extend(
-    SeriesNode('NOUN_WITH_WHICH', (QUALIFIED_NOUN, 'which', OneOfNode(None, (COMPLEX_VERB, VO)))),
+    SeriesNode('NOUN_WITH_WHICH', (
+        QUALIFIED_NOUN,
+        'which',
+        OneOfNode(None, (COMPLEX_VERB, VO)),
+    )),
 )
 
-CONNECTOR_PUNCT = LiteralOneOfNode('CONNECTOR_PUNCT', (
+CONNECTOR_PUNCT = OneOfLiteralNode('CONNECTOR_PUNCT', (
     ',',
     ';',
     ':',
     '—',
 ))
 
-CONNECTOR_WORD = LiteralOneOfNode('CONNECTOR_WORD', (
+CONNECTOR_WORD = OneOfLiteralNode('CONNECTOR_WORD', (
     'and',
     'but',
     'since',
@@ -239,6 +259,7 @@ SENTENCE_WITH_ASIDE = SeriesNode('SENTENCE_WITH_ASIDE',
     (SENTENCE, '(', SENTENCE, ')'))
 
 SENTENCE.extend(
+    SVOO,
     WeightedNode(SVO, 2),
     WeightedNode(SV, 2),
     MaxRecursionNode(SENTENCE, 3, CONNECTED_SENTENCE),
@@ -254,7 +275,7 @@ IMPERATIVE = SeriesNode('IMPERATIVE', (VERB, OBJ))
 
 COMMAND = OneOfNode('COMMAND')
 
-COMMAND_CONNECTOR_WORD = LiteralOneOfNode('COMMAND_CONNECTOR_WORD', (
+COMMAND_CONNECTOR_WORD = OneOfLiteralNode('COMMAND_CONNECTOR_WORD', (
     'and',
     'but',
     'however',
@@ -310,8 +331,3 @@ def sentence_to_words(text: str) -> List[str]:
     # TODO: uncapitalize first letter, split punctuation, etc.
     # If possible, this should be the inverse of words_to_sentence.
     return words
-
-def pprint_matches(words, node=SENTENCE, **kwargs):
-    for i, match in enumerate(node.fullmatch(words, **kwargs)):
-        print(f"=== MATCH {i+1}:")
-        match.pprint(words)
