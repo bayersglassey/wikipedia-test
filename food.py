@@ -1,4 +1,5 @@
 from completer import *
+from english import *
 
 """
 
@@ -20,8 +21,6 @@ from completer import *
 
 """
 
-
-VOWELS = 'aiueo'
 
 SUBJ_PRONOUN = OneOfLiteralNode('SUBJ_PRONOUN', (
     'I',
@@ -168,39 +167,19 @@ VERB_WORDS = (
 
 VERB = OneOfLiteralNode('VERB', VERB_WORDS)
 
-def past_tense(verb: str) -> str:
-    if verb == 'is':
-        return 'was'
-    elif verb == 'go':
-        return 'went'
-    last_letter = verb[-1]
-    if last_letter in VOWELS:
-        return verb + 'd'
-    elif last_letter in 'tbd':
-        return verb + last_letter + 'ed'
-    else:
-        return verb + 'ed'
-
-PAST_VERB = OneOfLiteralNode('PAST_VERB', map(past_tense, VERB_WORDS))
-
-def ongoing_tense(verb: str) -> str:
-    if verb == 'is':
-        return 'being'
-    if len(verb) >= 2 and verb[-1] in VOWELS and verb[-2] not in VOWELS:
-        # E.g. 'take' -> 'taking'
-        verb = verb[:-1]
-    elif verb[-1] in 'tbd':
-        verb += verb[-1]
-    return verb + 'ing'
-
-ONGOING_VERB = OneOfLiteralNode('ONGOING_VERB', map(ongoing_tense, VERB_WORDS))
+PAST_VERB = OneOfLiteralNode('PAST_VERB',
+    (verb.past for verb in ENGLISH_VERBS))
+PAST_PARTICIPLE = OneOfLiteralNode('PAST_PARTICIPLE',
+    (verb.past_participle for verb in ENGLISH_VERBS))
+PAST_GERUND = OneOfLiteralNode('PAST_GERUND',
+    (verb.gerund for verb in ENGLISH_VERBS))
 
 COMPLEX_VERB = OneOfNode('COMPLEX_VERB', (
     VERB,
     PAST_VERB,
     SeriesNode(None, ('will', VERB)),
-    SeriesNode(None, ('was', ONGOING_VERB)),
-    SeriesNode(None, ('had', PAST_VERB)),
+    SeriesNode(None, ('was', PAST_GERUND)),
+    SeriesNode(None, ('had', PAST_PARTICIPLE)),
 ))
 SVO = SeriesNode('SVO', (
     SUBJ,
