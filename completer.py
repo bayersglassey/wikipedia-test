@@ -1,6 +1,6 @@
 import re
 from random import choice, randint
-from typing import List, Iterable, Sequence, Optional, Union
+from typing import List, Dict, Tuple, Iterable, Sequence, Optional, Union
 from dataclasses import dataclass
 from itertools import count, islice
 
@@ -26,6 +26,9 @@ class BaseOptions:
             print('  ' * self.depth + msg)
 
 
+MatchCacheKey = Tuple[int, 'Node']
+
+
 @dataclass
 class GenerateOptions(BaseOptions):
     """Options used by Node.generate()"""
@@ -38,11 +41,15 @@ class MatchOptions(BaseOptions):
     words: Sequence[str] = None
     start: int = 0
     include_literals: bool = True
+    use_cache: bool = False # WARNING: disables MaxRecursionNode's recursion checks when matching!
+    cache: Dict[MatchCacheKey, List['MatchResult']] = None
 
     def __post_init__(self):
         super().__post_init__()
         if self.words is None:
             raise Exception("Missing argument: 'words'")
+        if self.cache is None:
+            self.cache = {}
 
     @property
     def next_word(self) -> Optional[str]:
@@ -242,11 +249,19 @@ class Node:
                 options.log("...end of words!")
             return []
 
+        cache_key = (options.start, self)
+        if cache_key in options.cache:
+            matches = options.cache[cache_key]
+            options.log("...found {len(matches)} matches from cache!")
+            return matches
+
         options.stack.append(self)
         try:
             if options.depth >= options.max_depth:
                 raise Exception(f"Stack hit max depth {options.max_depth} while matching {self.name}")
             matches = self._match(options)
+            if cache_key not in matches:
+                options.cache[cache_key] = matches
             if fullmatch:
                 # Only retain full matches, not partial ones
                 end = len(options.words)
@@ -456,7 +471,7 @@ class MaxRecursionNode(Node):
             yield from self.child.generate(options)
 
     def _match(self, options: MatchOptions) -> List[MatchResult]:
-        if self.check_recursion(options):
+        if options.use_cache or self.check_recursion(options):
             return self.child.match(options)
         else:
             return []
