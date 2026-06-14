@@ -2,14 +2,8 @@ import re
 from random import choice, randint
 from typing import List, Dict, Tuple, Iterable, Sequence, Optional, Union
 from dataclasses import dataclass
+from collections import Counter
 from itertools import count, islice
-
-"""
-
-    Do we need an outright cache?.. can we just do a "if visited" kind of
-    thing, so we can short-circuit expensive match() calls?..
-
-"""
 
 
 @dataclass
@@ -17,8 +11,11 @@ class BaseOptions:
     """Options used by recursive Node algorithms"""
 
     verbose: bool = False
+    stats: bool = False
+
     max_depth: int = 100
     stack: List['Node'] = None
+
     calls: int = 0 # calls to .generate() or .match()
 
     def __post_init__(self):
@@ -30,8 +27,7 @@ class BaseOptions:
         return len(self.stack)
 
     def log(self, msg: str):
-        if self.verbose:
-            print('  ' * self.depth + msg)
+        print('  ' * self.depth + msg)
 
 
 # NOTE: usually, this is Tuple[int, 'Node'].
@@ -52,8 +48,14 @@ class MatchOptions(BaseOptions):
     words: Sequence[str] = None
     start: int = 0
     include_literals: bool = True
-    cache: Dict[MatchCacheKey, List['MatchResult']] = None
+
     use_cache: bool = True
+    cache: Dict[MatchCacheKey, List['MatchResult']] = None
+    visited: Counter[MatchCacheKey] = None
+
+    revisits: int = 0
+    cache_checks: int = 0
+    cache_hits: int = 0
 
     def __post_init__(self):
         super().__post_init__()
@@ -61,6 +63,8 @@ class MatchOptions(BaseOptions):
             raise Exception("Missing argument: 'words'")
         if self.cache is None:
             self.cache = {}
+        if self.visited is None:
+            self.visited = Counter()
 
     @property
     def next_word(self) -> Optional[str]:
@@ -238,7 +242,10 @@ class Node:
             options = GenerateOptions(**kwargs)
         options.calls += 1
         if options.verbose:
-            options.log(f"Generating: {self.name} (calls={options.calls})")
+            msg = f"Generating: {self.name}"
+            if options.stats:
+                msg += f" (calls={options.calls})"
+            options.log(msg)
         options.stack.append(self)
         try:
             return list(self._generate(options))
@@ -259,7 +266,17 @@ class Node:
             options = MatchOptions(words=tuple(options), **kwargs)
         options.calls += 1
         if options.verbose:
-            options.log(f"Matching: {self.name} at {options.start} (calls={options.calls})")
+            msg = f"Matching: {self.name} at {options.start}"
+            if options.stats:
+                msg += (
+                    ' ('
+                    f"calls={options.calls}, "
+                    f"revisits={options.revisits}, "
+                    f"cache_checks={options.cache_checks}, "
+                    f"cache_hits={options.cache_hits}"
+                    ')'
+                )
+            options.log(msg)
 
         if options.next_word is None:
             if options.verbose:
@@ -267,10 +284,20 @@ class Node:
             return []
 
         cache_key = self.get_cache_key(options)
-        if options.use_cache and cache_key in options.cache:
-            matches = options.cache[cache_key]
-            options.log(f"...found {len(matches)} matches from cache!")
-            return matches
+
+        if options.stats:
+            if cache_key in options.visited:
+                options.revisits += 1
+            options.visited[cache_key] += 1
+
+        if options.use_cache:
+            options.cache_checks += 1
+            if cache_key in options.cache:
+                options.cache_hits += 1
+                matches = options.cache[cache_key]
+                if options.verbose:
+                    options.log(f"...found {len(matches)} matches from cache!")
+                return matches
 
         options.stack.append(self)
         try:
