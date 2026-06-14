@@ -4,6 +4,13 @@ from typing import List, Dict, Tuple, Iterable, Sequence, Optional, Union
 from dataclasses import dataclass
 from itertools import count, islice
 
+"""
+
+    Do we need an outright cache?.. can we just do a "if visited" kind of
+    thing, so we can short-circuit expensive match() calls?..
+
+"""
+
 
 @dataclass
 class BaseOptions:
@@ -12,6 +19,7 @@ class BaseOptions:
     verbose: bool = False
     max_depth: int = 100
     stack: List['Node'] = None
+    calls: int = 0 # calls to .generate() or .match()
 
     def __post_init__(self):
         if self.stack is None:
@@ -26,7 +34,10 @@ class BaseOptions:
             print('  ' * self.depth + msg)
 
 
-MatchCacheKey = Tuple[int, 'Node']
+# NOTE: usually, this is Tuple[int, 'Node'].
+# However, some Node subclasses may override get_cache_key() and return a
+# tuple with more fields, see e.g. MaxRecursionNode.
+MatchCacheKey = tuple
 
 
 @dataclass
@@ -41,8 +52,8 @@ class MatchOptions(BaseOptions):
     words: Sequence[str] = None
     start: int = 0
     include_literals: bool = True
-    use_cache: bool = False # WARNING: disables MaxRecursionNode's recursion checks when matching!
     cache: Dict[MatchCacheKey, List['MatchResult']] = None
+    use_cache: bool = True
 
     def __post_init__(self):
         super().__post_init__()
@@ -218,11 +229,16 @@ class Node:
         else:
             return TypeError(type(value))
 
+    def get_cache_key(self, options: BaseOptions) -> MatchCacheKey:
+        # NOTE: may be overridden by subclasses!..
+        return (options.start, self)
+
     def generate(self, options: GenerateOptions = None, **kwargs) -> List[str]:
         if options is None:
             options = GenerateOptions(**kwargs)
+        options.calls += 1
         if options.verbose:
-            options.log(f"Generating: {self.name}")
+            options.log(f"Generating: {self.name} (calls={options.calls})")
         options.stack.append(self)
         try:
             return list(self._generate(options))
@@ -241,18 +257,19 @@ class Node:
             options = MatchOptions(**kwargs)
         elif isinstance(options, (list, tuple)):
             options = MatchOptions(words=tuple(options), **kwargs)
+        options.calls += 1
         if options.verbose:
-            options.log(f"Matching: {self.name} at {options.start}")
+            options.log(f"Matching: {self.name} at {options.start} (calls={options.calls})")
 
         if options.next_word is None:
             if options.verbose:
                 options.log("...end of words!")
             return []
 
-        cache_key = (options.start, self)
-        if cache_key in options.cache:
+        cache_key = self.get_cache_key(options)
+        if options.use_cache and cache_key in options.cache:
             matches = options.cache[cache_key]
-            options.log("...found {len(matches)} matches from cache!")
+            options.log(f"...found {len(matches)} matches from cache!")
             return matches
 
         options.stack.append(self)
@@ -260,7 +277,7 @@ class Node:
             if options.depth >= options.max_depth:
                 raise Exception(f"Stack hit max depth {options.max_depth} while matching {self.name}")
             matches = self._match(options)
-            if cache_key not in matches:
+            if options.use_cache and cache_key not in matches:
                 options.cache[cache_key] = matches
             if fullmatch:
                 # Only retain full matches, not partial ones
@@ -457,8 +474,15 @@ class MaxRecursionNode(Node):
         self.max_recursion = max_recursion
         self.child = child or check_node
 
-    def check_recursion(self, options: GenerateOptions) -> bool:
-        recursion = sum(1 for node in options.stack if node is self.check_node)
+    def get_recursion(self, options: BaseOptions) -> int:
+        return sum(1 for node in options.stack if node is self.check_node)
+
+    def get_cache_key(self, options: BaseOptions) -> MatchCacheKey:
+        # Overriding Node.get_cache_key
+        return (options.start, self, self.get_recursion(options))
+
+    def check_recursion(self, options: BaseOptions) -> bool:
+        recursion = self.get_recursion(options)
         if options.verbose:
             options.log(f"Recursion level for {self.check_node.name}: {recursion} (max: {self.max_recursion})")
         ok = recursion <= self.max_recursion
@@ -471,7 +495,7 @@ class MaxRecursionNode(Node):
             yield from self.child.generate(options)
 
     def _match(self, options: MatchOptions) -> List[MatchResult]:
-        if options.use_cache or self.check_recursion(options):
+        if self.check_recursion(options):
             return self.child.match(options)
         else:
             return []
