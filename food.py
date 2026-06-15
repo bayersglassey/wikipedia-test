@@ -110,12 +110,11 @@ SENTENCE = OneOfNode('SENTENCE')
 
 QUOTED_SENTENCE = SeriesNode('QUOTED_SENTENCE', ('<<', SENTENCE, '>>'))
 
-COMPLEX_NOUN = OneOfNode('COMPLEX_NOUN')
-COMPLEX_NOUN.extend(
+COMPLEX_NOUN = OneOfNode('COMPLEX_NOUN', (
     WeightedNode(NOUN, 3),
     WeightedNode(QUALIFIED_NOUN, 3),
     MaxRecursionNode(QUOTED_SENTENCE),
-)
+))
 
 SUBJ = OneOfNode('SUBJ', (
     SUBJ_PRONOUN,

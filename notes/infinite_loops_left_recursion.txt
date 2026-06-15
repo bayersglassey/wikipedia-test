@@ -1,0 +1,172 @@
+
+We've discovered that MaxRecursionNode renders cache keys invalid.
+
+ALTHOUGH ACTUALLY, I'M NOW SUSPICIOUS THAT EVEN WITHOUT MAX RECURSION
+NODE, OUR CACHE KEYS MIGHT HAVE EDGE CASES WHERE THEY'RE INVALID.
+Can we please prove whether the cache is a valid concept or not?!..
+
+Anyway, if we can't use MaxRecursionNode, how can we avoid infinite
+loops when parsing recursive nodes?..
+I think the issue arises when:
+* EXPR is a OneOfNode
+* One of its choices is a SeriesNode
+* The first child of the SeriesNode is EXPR again
+...and the loop is this series of events:
+* We match EXPR at position i
+    * We match SeriesNode at position i
+        * We match EXPR at position i
+...so basically, I think what we want is to keep track of which choices
+of EXPR we are already evaluating.
+So basically, a cache of (node, choice, start).
+
+    EXPR = OneOfNode('EXPR')
+    PAIR = SeriesNode('PAIR', (
+        EXPR,
+        EXPR,
+    ))
+    EXPR.extend('x', PAIR)
+
+Would it ever be valid to do this?
+* We match EXPR at position i
+    * We match SeriesNode at position i
+        * We match EXPR at position i
+            * We match SeriesNode at position i
+...yes:
+
+    ((x x) x)
+
+...basically, "matching a SeriesNode" corresponds to an open parenthesis.
+
+The full sequence of matches for that example would be:
+* We match EXPR at position 0
+    * We match PAIR at position 0
+        * We match EXPR at position 0
+            * We match PAIR at position 0
+                * We match EXPR at position 0
+                    * We match 'x' at position 0
+                * We match EXPR at position 1
+                    * We match 'x' at position 1
+        * We match EXPR at position 2
+            * We match 'x' at position 2
+
+Hmmmmmmm I guess the core of the issue is that there are two
+"PAIR at position 0" cases there, but the question is basically, how can
+we know, just by looking at position 0, an upper limit on how many PAIRs
+might be there?.. and the answer is of course "we can't, it depends on
+what comes after that position".
+I guess one upper limit would be... the number of words which come after
+that position!.. that is, the longer we feed words to this system, the
+more PAIRs there might be at position 0.
+
+I think another way of putting it is: how can we know, at a given word,
+how many parentheses to open?
+
+AH -- isn't this the point of LALR(1)?.. that one token's worth of
+lookahead may be what is needed...
+
+    Canonical LR parser (generally LR(1)): bottom-up, left-to-right,
+    rightmost derivation in reverse
+
+    LALR ("Look-Ahead LR") parser (generally LALR(1)): look-ahead,
+    bottom-up, left-to-right, rightmost derivation parser.
+    "simplified version of a canonical LR parser"
+    "based on the LR(0) parser, so it can also be denoted
+    LALR(1) = LA(1)LR(0): 1 token of lookahead, LR(0)"
+
+    LL parser: top-down, left to right, performing Leftmost derivation
+
+Hmmm, so first of all, we are doing a top-down thing in match().
+What would it look like to do bottom-up?..
+
+Oh hey! Our grammars are apparently PEGs and our "cache" is the
+memoization which makes a "packrat parser".
+Also, our infinite loop issue is called "left recursion", and a PEG with
+such a rule is not "well-formed". See:
+https://en.wikipedia.org/wiki/Parsing_expression_grammar#Indirect_left_recursion
+
+WELL ANYWAY, can we update food.py to do away with MaxRecursionNode
+and left-recursive rules?..
+Here are all uses of MaxRecursionNode in food.py:
+
+    COMPLEX_NOUN = OneOfNode('COMPLEX_NOUN', (
+        WeightedNode(NOUN, 3),
+        WeightedNode(QUALIFIED_NOUN, 3),
+        MaxRecursionNode(QUOTED_SENTENCE),
+    ))
+
+    SENTENCE.extend(
+        SVOO,
+        WeightedNode(SVO, 2),
+        WeightedNode(SV, 2),
+        MaxRecursionNode(SENTENCE, 3, CONNECTED_SENTENCE),
+        MaxRecursionNode(SENTENCE_WITH_ASIDE, 1),
+        SeriesNode('SENTENCE_WITH_WHICH', (
+            OneOfNode(None, (SVO, VO)),
+            'which',
+            OneOfNode(None, (COMPLEX_VERB, VO)),
+        )),
+    )
+
+    COMMAND.extend(
+        IMPERATIVE,
+        SeriesNode(None, ("please", IMPERATIVE)),
+        SeriesNode(None, ("don't", IMPERATIVE)),
+        MaxRecursionNode(COMMAND, 4, CONNECTED_COMMAND),
+        SeriesNode(None, (IMPERATIVE, CONNECTOR, SENTENCE)),
+    )
+
+...although it looks like we kind of cheated with SENTENCE_WITH_WHICH,
+it could probably use MaxRecursionNode and SENTENCE, or something.
+I think we can probably just "fix" all this by making a distinction
+between SENTENCE and COMPLEX_SENTENCE, where only the latter is allowed
+to... well anyway, look at this:
+https://en.wikipedia.org/wiki/Left_recursion
+
+    EXPR -> EXPR + EXPR | VALUE
+
+    ...could be rewritten to avoid left recursion as:
+
+    EXPR -> VALUE TAIL
+    TAIL -> <empty> | + EXPR TAIL
+
+...which is interesting, because currently we don't have an EmptyNode!
+But we could add one...
+But apparently it changes up the meaning.
+So like, what you might want to be parsed as (x + y) + z might become
+uhhhh well let's find out:
+
+    NUMBER = RegexNode('NUMBER', r'-?[1-9][0-9]*')
+    EXPR = SeriesNode('EXPR')
+    TAIL = OneOfNode('TAIL')
+    TAIL.extend(
+        EMPTY,
+        SeriesNode('ADD', ('+', EXPR, TAIL)),
+    )
+    EXPR.extend(NUMBER, TAIL)
+
+    In [5]: EXPR.pprint_matches('1 + 2 + 3'.split(), include_literals=False)
+    === Match 1:
+    EXPR:
+      NUMBER: 1
+      ADD:
+        EXPR:
+          NUMBER: 2
+        ADD:
+          EXPR:
+            NUMBER: 3
+    === Match 2:
+    EXPR:
+      NUMBER: 1
+      ADD:
+        EXPR:
+          NUMBER: 2
+          ADD:
+            EXPR:
+              NUMBER: 3
+
+...does that suck?.. nahhh it's not too bad.
+Like, to implement an "evaluator" for EXPR, we would just need a little
+check for how many children it has.
+
+SEE ALSO:
+https://en.wikipedia.org/wiki/Left_recursion#Accommodating_left_recursion_in_top-down_parsing

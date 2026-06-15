@@ -7,37 +7,6 @@ from itertools import count, islice
 
 """
 
-    We've discovered that MaxRecursionNode renders cache keys invalid.
-
-    ALTHOUGH ACTUALLY, I'M NOW SUSPICIOUS THAT EVEN WITHOUT MAX RECURSION
-    NODE, OUR CACHE KEYS MIGHT HAVE EDGE CASES WHERE THEY'RE INVALID.
-    Can we please prove whether the cache is a valid concept or not?!..
-
-    Anyway, if we can't use MaxRecursionNode, how can we avoid infinite
-    loops when parsing recursive nodes?..
-    I think the issue arises when:
-    * EXPR is a OneOfNode
-    * One of its choices is a SeriesNode
-    * The first child of the SeriesNode is EXPR again
-    ...and the loop is this series of events:
-    * We match EXPR at position i
-        * We match SeriesNode at position i
-            * We match EXPR at position i
-    ...so basically, I think what we want is to keep track of which choices
-    of EXPR we are already evaluating.
-    So basically, a cache of (node, choice, start).
-
-        EXPR = OneOfNode('EXPR')
-        PAIR = SeriesNode('PAIR', (
-            EXPR,
-            EXPR,
-        ))
-        EXPR.extend('x', PAIR)
-
-"""
-
-"""
-
     Can we make generate() produce MatchResult instances?.. or lists thereof?..
     Or anyway, let's go back to the idea of using generators; but also, let's
     have it so that they can be run forwards or backwards from any point.
@@ -147,8 +116,10 @@ class MatchResult:
             words_text = ' '.join(self.words[self.start: self.end])
             if isinstance(self.node, LiteralNode):
                 print('  ' * depth + words_text)
-            else:
+            elif words_text:
                 print('  ' * depth + f"{self.node.name}: {words_text}")
+            else:
+                print('  ' * depth + self.node.name)
         else:
             # Non-leaf node
             print('  ' * depth + f"{self.node.name}:")
@@ -321,11 +292,6 @@ class Node:
                 )
             options.log(msg)
 
-        if options.next_word is None:
-            if options.verbose:
-                options.log("...end of words!")
-            return []
-
         cache_key = self.get_cache_key(options)
 
         if options.stats:
@@ -382,6 +348,29 @@ class MultiNode(Node):
 
     def extend(self, *children):
         self.children += tuple(Node.coerce(child) for child in children)
+
+
+class EmptyNode(Node):
+    """Node which matches emptiness!.. i.e. it always matches, but doesn't
+    "consume" any words"""
+
+    def __init__(self):
+        super().__init__('<EMPTY>')
+
+    def _generate(self, options: GenerateOptions) -> Iterable[str]:
+        if False:
+            yield ''
+
+    def _match(self, options: MatchOptions) -> List[MatchResult]:
+        return [MatchResult(
+            node=self,
+            words=options.words,
+            start=options.start,
+            end=options.start,
+        )]
+
+
+EMPTY = EmptyNode()
 
 
 class LiteralNode(Node):
@@ -700,7 +689,7 @@ class SeriesNode(MultiNode):
             end=stack[-1].end,
             children=stack if options.include_literals else [
                 child for child in stack
-                if not isinstance(child.node, LiteralNode)],
+                if not isinstance(child.node, (LiteralNode, EmptyNode))],
         ) for stack in stacks]
 
 
