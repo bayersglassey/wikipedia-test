@@ -5,6 +5,49 @@ from dataclasses import dataclass
 from collections import Counter
 from itertools import count, islice
 
+"""
+
+    We've discovered that MaxRecursionNode renders cache keys invalid.
+
+    ALTHOUGH ACTUALLY, I'M NOW SUSPICIOUS THAT EVEN WITHOUT MAX RECURSION
+    NODE, OUR CACHE KEYS MIGHT HAVE EDGE CASES WHERE THEY'RE INVALID.
+    Can we please prove whether the cache is a valid concept or not?!..
+
+    Anyway, if we can't use MaxRecursionNode, how can we avoid infinite
+    loops when parsing recursive nodes?..
+    I think the issue arises when:
+    * EXPR is a OneOfNode
+    * One of its choices is a SeriesNode
+    * The first child of the SeriesNode is EXPR again
+    ...and the loop is this series of events:
+    * We match EXPR at position i
+        * We match SeriesNode at position i
+            * We match EXPR at position i
+    ...so basically, I think what we want is to keep track of which choices
+    of EXPR we are already evaluating.
+    So basically, a cache of (node, choice, start).
+
+        EXPR = OneOfNode('EXPR')
+        PAIR = SeriesNode('PAIR', (
+            EXPR,
+            EXPR,
+        ))
+        EXPR.extend('x', PAIR)
+
+"""
+
+"""
+
+    Can we make generate() produce MatchResult instances?.. or lists thereof?..
+    Or anyway, let's go back to the idea of using generators; but also, let's
+    have it so that they can be run forwards or backwards from any point.
+    That is, we could ask them what the next options are; and we can choose
+    one of the options (or more generally, give a next word, and let it be
+    matched or not).
+    And then *that* gives us our "LLM without linear algebra" system.
+
+"""
+
 
 @dataclass
 class BaseOptions:
@@ -49,7 +92,7 @@ class MatchOptions(BaseOptions):
     start: int = 0
     include_literals: bool = True
 
-    use_cache: bool = True
+    use_cache: bool = False
     cache: Dict[MatchCacheKey, List['MatchResult']] = None
     visited: Counter[MatchCacheKey] = None
 
@@ -506,6 +549,14 @@ class MaxRecursionNode(Node):
 
     def get_cache_key(self, options: BaseOptions) -> MatchCacheKey:
         # Overriding Node.get_cache_key
+        # NOTE: THIS DOES NOT SUFFICE!..
+        # We can't just override MaxRecursiveNode.get_cache_key(), we need
+        # every node's cache key to include enough information for all that
+        # node's children.
+        # So, if MaxRecursiveNode is to be allowed, then every node needs to
+        # include in its cache key: a count of all nodes in the stack.
+        # Which is... kind of ridiculous.
+        # See also: notes/max_recursion_invalidates_cache_keys.txt
         return (options.start, self, self.get_recursion(options))
 
     def check_recursion(self, options: BaseOptions) -> bool:

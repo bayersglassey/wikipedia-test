@@ -1,0 +1,145 @@
+
+I believe MaxRecursionNode invalidates the cache.
+Why?.. because ancestor nodes of it aren't storing enough information in
+their cache keys anymore.
+Minimalist reproduction of the issue:
+
+    EXPR = OneOfNode('EXPR')
+    PAIR = SeriesNode('PAIR', (
+        EXPR,
+        EXPR,
+    ))
+    EXPR.extend(
+        'x',
+        MaxRecursionNode(PAIR, 1),
+    )
+
+Now let's do this:
+
+    EXPR.pprint_matches('x x x'.split(), verbose=True)
+
+The correct answer, which we get if use_cache=False, is:
+
+    === Match 1:
+    PAIR:
+      x
+      PAIR:
+        x
+        x
+    === Match 2:
+    PAIR:
+      PAIR:
+        x
+        x
+      x
+
+...whereas if use_cache=True, we lose the first match, just getting:
+
+    === Match 1:
+    PAIR:
+      PAIR:
+        x
+        x
+      x
+
+...and by the way, we get that no matter the order of the EXPR
+OneOfNode's children.
+
+With use_cache=True, MaxRecursionNode kicks in here:
+
+          Matching: <MAX_RECURSION: 1> at 0
+            Recursion level for PAIR: 2 (max: 1)
+            ...so, skipping PAIR
+
+          Matching: <MAX_RECURSION: 1> at 1
+            Recursion level for PAIR: 2 (max: 1)
+            ...so, skipping PAIR
+
+          Matching: <MAX_RECURSION: 1> at 2
+            Recursion level for PAIR: 2 (max: 1)
+            ...so, skipping PAIR
+
+With use_cache=False, MaxRecursionNode kicks in here:
+
+          Matching: <MAX_RECURSION: 1> at 0
+            Recursion level for PAIR: 2 (max: 1)
+            ...so, skipping PAIR
+
+          Matching: <MAX_RECURSION: 1> at 1
+            Recursion level for PAIR: 2 (max: 1)
+            ...so, skipping PAIR
+
+          Matching: <MAX_RECURSION: 1> at 1
+            Recursion level for PAIR: 2 (max: 1)
+            ...so, skipping PAIR
+
+          Matching: <MAX_RECURSION: 1> at 2
+            Recursion level for PAIR: 2 (max: 1)
+            ...so, skipping PAIR
+
+          Matching: <MAX_RECURSION: 1> at 2
+            Recursion level for PAIR: 2 (max: 1)
+            ...so, skipping PAIR
+
+...so, what was different about these?..
+
+          Matching: <MAX_RECURSION: 1> at 1
+            Recursion level for PAIR: 2 (max: 1)
+            ...so, skipping PAIR
+
+          Matching: <MAX_RECURSION: 1> at 1
+            Recursion level for PAIR: 2 (max: 1)
+            ...so, skipping PAIR
+
+...here were their stacks:
+
+            ...stack: [<OneOfNode name='EXPR'>, <MaxRecursionNode name='<MAX_RECURSION: 1>'>, <SeriesNode name='PAIR'>, <OneOfNode name='EXPR'>, <MaxRecursionNode name='<MAX_RECURSION: 1>'>, <SeriesNode name='PAIR'>, <OneOfNode name='EXPR'>, <MaxRecursionNode name='<MAX_RECURSION: 1>'>]
+
+            ...stack: [<OneOfNode name='EXPR'>, <MaxRecursionNode name='<MAX_RECURSION: 1>'>, <SeriesNode name='PAIR'>, <OneOfNode name='EXPR'>, <MaxRecursionNode name='<MAX_RECURSION: 1>'>, <SeriesNode name='PAIR'>, <OneOfNode name='EXPR'>, <MaxRecursionNode name='<MAX_RECURSION: 1>'>]
+
+...OKAY, WE FOUND THE CACHE KEY WHICH CAUSED IT ALL:
+
+    (1, <OneOfNode name='EXPR'>)
+
+...specifically, we stored one match for that cache key: [<LITERAL: 'x'>]
+
+So, while matching 'x x x', there are two paths/stacks we could take
+to get to the cache key (1, EXPR):
+
+    Matching: EXPR at 0
+      Matching: <MAX_RECURSION: 1> at 0
+        Matching: PAIR at 0
+          Matching: EXPR at 0
+            Matching: <MAX_RECURSION: 1> at 0
+              Matching: PAIR at 0
+                Matching: EXPR at 1
+
+...and:
+
+    Matching: EXPR at 0
+      Matching: <MAX_RECURSION: 1> at 0
+        Matching: PAIR at 0
+          Matching: EXPR at 1
+
+...and those both begin with:
+
+    Matching: EXPR at 0
+      Matching: <MAX_RECURSION: 1> at 0
+        Matching: PAIR at 0
+
+...ahhhh I see.
+And TL;DR, the reason it's wrong is that the cache key for EXPR doesn't
+include the recursion level.
+
+So basically: IF MAX RECURSION IS GOING TO AFFECT THINGS, THEN IT CAN'T
+JUST BE THE MAX RECURSION NODE WHOSE KEY INCLUDES RECURSION LEVEL, IT'S
+GOTTA BE EVERY NODE.
+
+Except it can't just be stack depth, it's got to be like... the number of
+times each node appears in the stack. O_o
+Since MaxRecursionNode depends on self.get_recursion(options), which is:
+
+    def get_recursion(self, options: BaseOptions) -> int:
+        return sum(1 for node in options.stack if node is self.check_node)
+
+...so basically, MaxRecursionNode renders the cache fairly impractical.
